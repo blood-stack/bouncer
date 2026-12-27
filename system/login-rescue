@@ -1,0 +1,269 @@
+#!/bin/sh
+# Keep privileged commands independent of caller PATH and systemd bus overrides.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+set -f
+
+usage() {
+    cat <<'USAGE'
+login-rescue status             Show login, boot and session state.
+login-rescue ubuntu [--dry-run] Restore Ubuntu login now and at boot.
+login-rescue i3 [--dry-run]     Start i3 on this console or tty7 over SSH.
+Options: --user NAME, --plain, --details, --help
+USAGE
+}
+invalid() { usage >&2; exit 2; }
+die() { echo "${warn}$*" >&2; exit 3; }
+
+mode=
+user=
+dry=no
+details=no
+title='🛟 '
+warn='⚠️  '
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        --help|-h) usage; exit 0 ;;
+        --plain) title=; warn= ;;
+        --details) details=yes ;;
+        --dry-run) dry=yes ;;
+        --user) shift; [ -n "${1:-}" ] || invalid; user=$1 ;;
+        status|ubuntu|i3) [ -z "$mode" ] || invalid; mode=$1 ;;
+        *) invalid ;;
+    esac
+    shift
+done
+[ -n "$mode" ] || invalid
+uid=$(id -u) || die 'Cannot identify caller.'
+caller=$(id -un) || die 'Cannot identify caller.'
+if [ "$uid" = 0 ]; then caller=${SUDO_USER:-$caller}; fi
+user=${user:-$caller}
+case "$user" in [0-9-]*|*[!a-zA-Z0-9_-]*) invalid ;; esac
+
+link=/etc/systemd/system/display-manager.service
+default=/etc/X11/default-display-manager
+unit=/lib/systemd/system/gdm3.service
+gdm=/usr/sbin/gdm3
+phase=/run/bouncer/phase
+remote=no
+[ -z "${SSH_CONNECTION:-}${SSH_TTY:-}${SSH_CLIENT:-}" ] || remote=yes
+
+quiet() {
+    if [ "$details" = yes ]; then "$@"; else "$@" 2>/dev/null; fi
+}
+query() { quiet env -i PATH="$PATH" LC_ALL=C "$@"; }
+state() { query systemctl is-active "$1"; }
+admin() {
+    if [ "$dry" = yes ]; then echo "Would run $*"; return 0; fi
+    if [ "$uid" = 0 ]; then query "$@"; else quiet sudo env -i PATH="$PATH" LC_ALL=C "$@"; fi
+}
+failures=
+step() {
+    admin "$@" || failures="${failures}
+  $*"
+}
+
+ubuntu() {
+    [ -x "$gdm" ] || die 'Missing GDM. Run sudo apt install --reinstall gdm3'
+    mask=$(query systemctl is-enabled gdm.service)
+    if [ "$(state gdm.service)" = active ] && [ "$(readlink "$link")" = "$unit" ] &&
+        [ "$(quiet cat "$default")" = "$gdm" ] && [ "$(query systemctl get-default)" = graphical.target ] &&
+        [ "$mask" != masked ] && [ "$mask" != masked-runtime ]; then
+        echo "${title}Ubuntu login already active and default. Nothing changed."
+        return 0
+    fi
+    if [ "$dry" = yes ]; then
+        echo "${title}Dry run. Restoring Ubuntu login would close any bouncer desktop."
+    else
+        echo "${warn}Restoring Ubuntu login closes any bouncer desktop in 3 seconds." >&2
+        sleep 3 || die 'Cancelled.'
+    fi
+
+    case "$mask" in masked*) step systemctl unmask gdm.service ;; esac
+    step ln -sfnT "$unit" "$link"
+    if [ -L "$default" ]; then
+        failures="${failures}
+  Refusing to write through symlink $default"
+    elif [ "$dry" = yes ]; then
+        echo "Would write $gdm to $default"
+    else
+        printf '%s\n' "$gdm" | admin tee "$default" >/dev/null || failures="${failures}
+  Write $default"
+    fi
+    step systemctl set-default graphical.target
+    step systemctl daemon-reload
+    if [ "$(query systemctl show bouncer.service -p LoadState --value)" != not-found ]; then
+        step systemctl stop --no-block bouncer.service
+        if [ "$dry" = no ]; then
+            sleep 3
+            case $(state bouncer.service) in
+                inactive|failed) ;;
+                *) step systemctl kill --signal=SIGKILL bouncer.service ;;
+            esac
+        fi
+    fi
+    step rm -f /run/bouncer-shell
+    case $(state login-rescue-i3.service) in
+        inactive|failed) ;;
+        *) step systemctl stop login-rescue-i3.service ;;
+    esac
+    if admin systemctl start --no-block gdm.service; then
+        if [ "$dry" = yes ]; then
+            echo 'Would stop bouncer-deadman.timer only after GDM becomes active.'
+        else
+            elapsed=0
+            while [ "$(state gdm.service)" != active ]; do
+                if [ "$elapsed" -ge 15 ]; then
+                    failures="${failures}
+  GDM did not become active within 15 seconds"
+                    die "Recovery failed. Check these steps with --details:$failures"
+                fi
+                echo "${title}Waiting for GDM ($elapsed/15s)" >&2
+                sleep 1
+                elapsed=$((elapsed + 1))
+            done
+            if [ "$(query systemctl show bouncer-deadman.timer -p LoadState --value)" != not-found ]; then
+                step systemctl stop bouncer-deadman.timer
+            fi
+        fi
+    else
+        failures="${failures}
+  Start gdm.service"
+    fi
+    [ -z "$failures" ] || die "Recovery failed. Check these steps with --details:$failures"
+    if [ "$dry" = no ]; then echo "${title}Ubuntu login restored."; fi
+}
+
+# Check inactive VTs too. Never infer an empty seat from a failed query.
+inventory() {
+    desktop=none
+    greeter=no
+    other=no
+    # A console startx can still be listed as Type=tty by logind.
+    if query pgrep -u "$target" -x xinit >/dev/null; then
+        desktop='xinit (check loginctl for its console)'
+    elif [ "$?" != 1 ]; then
+        return 1
+    elif query pgrep -x xinit >/dev/null; then
+        other=yes
+    elif [ "$?" != 1 ]; then
+        return 1
+    fi
+    sessions=$(query loginctl list-sessions --no-legend --no-pager) || return 1
+    while read -r sid rest; do
+        [ -n "$sid" ] || continue
+        props=$(query loginctl show-session "$sid" -p Class -p Type -p Name -p VTNr) || return 1
+        class='' type='' name='' vt=''
+        while IFS='=' read -r key value; do
+            case "$key" in
+                Class) class=$value ;;
+                Type) type=$value ;;
+                Name) name=$value ;;
+                VTNr) vt=$value ;;
+            esac
+        done <<PROPERTIES
+$props
+PROPERTIES
+        [ -n "$class" ] && [ -n "$type" ] || return 1
+        if [ "$class" = greeter ]; then
+            if [ "$name" = gdm ]; then greeter=yes; fi
+            continue
+        fi
+        case "$type" in
+            x11|wayland|mir)
+                if [ "$name" = "$user" ]; then desktop="session $sid (Ctrl+Alt+F$vt)"
+                else other=yes; fi ;;
+            *)
+                if [ "$remote" = yes ] && [ "$vt" = 7 ]; then other=yes; fi
+                if [ "$name" = "$user" ] && [ "${vt:-0}" -gt 0 ] &&
+                    query pgrep -u "$target" -t "tty$vt" -x xinit >/dev/null; then
+                    desktop="xinit on tty$vt (Ctrl+Alt+F$vt)"
+                fi ;;
+        esac
+    done <<SESSIONS
+$sessions
+SESSIONS
+}
+
+status() {
+    target=$(id -u "$user") || die 'Unknown user.'
+    echo "${title}Login rescue for $user"
+    printf '  Login manager  %s\n  Boot default   %s (%s)\n  GDM            %s\n' \
+        "$(readlink "$link")" "$(quiet cat "$default")" "$(query systemctl get-default)" "$(state gdm.service)"
+    bouncer=$(state bouncer.service)
+    if [ "$bouncer" = active ]; then
+        case $(quiet cat "$phase") in
+            session) bouncer='active (session)' ;;
+            login) bouncer='active (login)' ;;
+            *) bouncer='active (unknown phase)' ;;
+        esac
+    fi
+    printf '  Bouncer        %s\n' "$bouncer"
+    printf '  Console        %s\n  SSH            %s\n' "$(tty)" "$remote"
+    printf '  SSH service    %s\n' "$(state ssh.service)"
+    inventory || die 'Cannot inspect sessions. Check loginctl.'
+    printf '  i3 / desktop   %s\n  Rescue i3      %s\n' "$desktop" "$(state login-rescue-i3.service)"
+}
+
+check_seat() {
+    inventory || die 'Cannot inspect sessions. Check loginctl.'
+    if [ "$desktop" != none ]; then echo "${title}Use $desktop."; exit 0; fi
+    [ "$other" = no ] || die 'Another desktop or tty7 session is in use. Check loginctl.'
+    case $(state login-rescue-i3.service) in
+        inactive|failed) ;;
+        *) die 'Check login-rescue-i3.service before starting another desktop.' ;;
+    esac
+    manager=
+    if [ "$remote" = no ]; then return; fi
+    [ -x /usr/bin/startx ] || die "Missing startx. Install xinit before starting i3."
+    [ -x /etc/X11/Xsession ] || die "Check execute permissions on /etc/X11/Xsession."
+    case $(state bouncer.service) in
+        active) [ "$(quiet cat "$phase")" = login ] || die 'Cannot confirm the bouncer login screen.'
+            manager=bouncer.service ;;
+        failed|inactive) ;;
+        *) die 'Check bouncer.service before starting i3.' ;;
+    esac
+    case $(state gdm.service) in
+        active) [ "$greeter" = yes ] || die 'Cannot confirm the GDM login screen.'
+            [ -z "$manager" ] || die 'Both login managers are active. Check login-rescue status.'
+            manager=gdm.service ;;
+        failed|inactive) ;;
+        *) die 'Check gdm.service before starting i3.' ;;
+    esac
+}
+
+i3() {
+    target=$(id -u "$user") || die 'Unknown user.'
+    [ "$target" != 0 ] || die 'Choose a non-root account with --user NAME.'
+    check_seat
+    if [ "$remote" = no ]; then
+        [ "$uid" = "$target" ] || die 'Run login-rescue i3 as the console user without sudo.'
+        console=$(tty) || die 'Sign in on a text console and run login-rescue i3.'
+        vt=${console#/dev/tty}
+        case "$vt" in ''|0|*[!0-9]*) die 'Use Ctrl+Alt+F3, sign in and run login-rescue i3.' ;; esac
+        if [ "$dry" = yes ]; then echo "Would start i3 on tty$vt"; return 0; fi
+        startx /etc/X11/Xsession i3 -- "vt$vt" -keeptty || die 'startx failed. Try login-rescue ubuntu.'
+        return 0
+    fi
+
+    if [ "$dry" = yes ]; then
+        echo "Would stop a confirmed login screen and start i3 on tty7 as $user."
+        return 0
+    fi
+    # A desktop may have opened while the caller was entering credentials.
+    if [ "$uid" != 0 ]; then
+        sudo -v || die 'SSH launch requires sudo.'
+        check_seat
+    fi
+    if [ -n "$manager" ]; then
+        admin systemctl stop "$manager" || die "Cannot stop $manager."
+    fi
+    admin systemd-run --unit=login-rescue-i3 --collect --service-type=exec \
+        --property=TimeoutStartSec=15s --property="User=$user" \
+        --property=PAMName=login --property=TTYPath=/dev/tty7 --property=StandardInput=tty \
+        --property=WorkingDirectory=~ /usr/bin/startx /etc/X11/Xsession i3 -- vt7 -keeptty ||
+        die 'SSH launch failed. Use Ctrl+Alt+F3, sign in and run login-rescue i3.'
+    echo "${title}Check tty7 with Ctrl+Alt+F7. If blank, sign in on tty3 and run login-rescue i3."
+}
+
+"$mode"

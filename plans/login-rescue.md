@@ -1,6 +1,7 @@
 # login-rescue: always get back in
 
-Status: plan only, written 2026-12-27. Nothing here is built. Main plan: [bouncer.md](bouncer.md).
+Build and verify the standalone recovery command before trying bouncer. The three cards below cover the command,
+rescue-only installer and agent skill. The [main plan](bouncer.md) owns the greeter, key watcher, units and host trial.
 
 ## Goal
 
@@ -65,7 +66,8 @@ login-rescue --help
 ```
 
 Exit codes: 0 success, 2 usage, 3 failure. Commands run through `sudo` only where root is needed, so the user types no
-`sudo`. `--user NAME` overrides the default user: the caller, or `SUDO_USER` under sudo.
+`sudo`. `--user NAME` overrides the caller, or `SUDO_USER` under sudo. Use `--plain` for ASCII or `--details`
+for command diagnostics. The host needs systemd, logind and procps. The i3 paths also need xinit, Xsession and i3.
 
 ### `ubuntu`
 
@@ -93,6 +95,10 @@ Otherwise the command warns that a bouncer desktop session will close, waits 3 s
    tty7 with `systemd-run`, `User=NAME`, `PAMName=login` and `TTYPath=/dev/tty7`. It runs the same `startx` command.
    This needs sudo.
 4. When i3 exits, the console returns to the shell. The boot default never changes.
+
+The console caller must be the target user. Both paths refuse root desktops. The command checks logind and
+`xinit`, since a desktop started on a console can still appear as a text session. SSH checks again after sudo
+authentication and stops only a confirmed greeter. An incomplete session inventory blocks the launch.
 
 `i3` affects only the current boot. Signing in without a password at every boot is not included, because anyone who
 turns the PC on would then be in the account.
@@ -139,7 +145,7 @@ never touches the real login.
 
 ## Order
 
-1. [ ] Kevin approves this plan.
+1. [x] Kevin requested execution of the three cards on 2026-12-27. Installation and live checks stay separate.
 2. [ ] Build `login-rescue` and its tests, then the install option and the skill.
 3. [ ] **Ask user, sudo:** `sudo scripts/install --rescue-only`.
 4. [ ] Run `login-rescue status` and `login-rescue ubuntu` under GDM. The second must report that nothing changed.
@@ -147,6 +153,21 @@ never touches the real login.
    monitors and sound, then exit i3 and confirm that the shell returns.
 6. [ ] Test both commands in the VM with bouncer as the boot default, including from SSH.
 7. [ ] Only then continue to the bouncer host trial.
+
+## Progress and review
+
+- Started from clean bouncer `f20ce02` with no remote. Preserve all unrelated linux-config changes in its shared
+  checkout. Use isolated Astra medium workers for the command, installer and skill.
+- [x] Command. The first `scripts/test-login-rescue` run exited 2 because `system/login-rescue` did not exist.
+  With the command present it printed `PASS login-rescue 16 tests` from both Bash and fish (exit 0).
+  `sh -n` on each script, `shellcheck system/login-rescue scripts/test-login-rescue` and
+  `scripts/build --check` passed. Only the test copy redirects paths. Stubs cover a login during sudo,
+  a hung stop, a failed GDM start and an accepted start that never becomes active.
+- [ ] Installer. Check the one-file dry run, isolated destination, permissions and invalid arguments.
+- [ ] Skill. Run the admission suite and compare routing before and after. At linux-config `3e534a51`, seven
+  tests already fail on ledger size and missing cases. Preserve existing decisions and expectations.
+- Rollback before installation is a source revert. After installation, keep the rescue command available until
+  GDM is active and the normal boot settings are verified. Do not start a bouncer trial during these cards.
 
 ## Unverified
 

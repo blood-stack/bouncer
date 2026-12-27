@@ -1,0 +1,262 @@
+#!/bin/sh
+# Only the test copy can see the temporary root or stub commands.
+set -eu
+cd "$(dirname "$0")/.."
+root=$(mktemp -d /tmp/login-rescue.XXXXXXXX)
+trap 'rm -rf "$root"' EXIT
+export root
+bin=$root/bin
+link=$root/etc/systemd/system/display-manager.service
+default=$root/etc/X11/default-display-manager
+gdm=$root/usr/sbin/gdm3
+unit=$root/lib/systemd/system/gdm3.service
+mkdir -p "$bin" "${link%/*}" "${default%/*}" "${gdm%/*}" "${unit%/*}" "$root/run/bouncer"
+touch "$gdm" "$unit" "$root/etc/X11/Xsession"
+chmod +x "$gdm" "$root/etc/X11/Xsession"
+for cmd in cat readlink ln rm tee env; do ln -s "$(command -v "$cmd")" "$bin/$cmd"; done
+cat > "$bin/stub" <<'STUB'
+#!/bin/sh
+set -eu
+cd "${0%/*}/.."
+cmd=${0##*/}
+case "$cmd $*" in
+    'id -un') if [ -f as-root ]; then echo root; else echo alice; fi ;;
+    'id -u') if [ -f as-root ]; then echo 0; else echo 1000; fi ;;
+    'pgrep -x xinit') [ -f xinit ] ;;
+    'pgrep -u 1000 -t tty'*) [ -f xinit ] && [ "$(cat xinit)" = "$4" ] ;;
+    'pgrep -u 1000 -x xinit') [ -f xinit ] ;;
+    'id -u root') echo 0 ;;
+    'id -u alice') echo 1000 ;;
+    'id -u bob') echo 1001 ;;
+    'pgrep -u 1001 '*) exit 1 ;;
+    'tty ') echo /dev/tty4 ;;
+    'loginctl list-sessions'*)
+        [ ! -f broken ] || exit 1
+        if [ -f session ]; then echo '1 1000 alice seat0 tty3'; fi ;;
+    'loginctl show-session '*) [ ! -f vanished ] || exit 1; cat session ;;
+    'systemctl is-active '*)
+        if [ "$2" = bouncer.service ] && [ -f stuck ]; then echo deactivating; exit 3; fi
+        if [ -f "$2" ]; then echo active; else echo inactive; exit 3; fi ;;
+    'systemctl get-default') cat target ;;
+    'systemctl is-enabled '*) if [ -f masked ]; then echo masked; exit 1; else echo enabled; fi ;;
+    'systemctl show '*) if [ -f "$2" ]; then echo loaded; else echo not-found; fi ;;
+    'sudo -v')
+        echo sudo >> actions
+        if [ -f race ]; then printf 'Class=user\nName=bob\nType=x11\nVTNr=2\n' > session; fi ;;
+    'sudo '*) echo sudo >> actions; exec "$@" ;;
+    'sleep '*) echo "$cmd $*" >> actions ;;
+    'startx '*|'systemd-run '*|'systemctl '*)
+        echo "$cmd $*" >> actions
+        case "$*" in
+            'start --no-block gdm.service') [ ! -f fail-start ] || exit 1; [ -f timeout ] || : > gdm.service ;;
+            'stop --no-block bouncer.service') [ -f stuck ] || rm -f bouncer.service ;;
+            'stop '*) rm -f "$2" ;;
+            'unmask gdm.service') rm -f masked ;;
+            'set-default graphical.target') echo graphical.target > target ;;
+            'daemon-reload') [ ! -f fail-reload ] || exit 1 ;;
+        esac ;;
+    *) exit 99 ;;
+esac
+STUB
+chmod +x "$bin/stub"
+for cmd in id pgrep tty loginctl systemctl sudo sleep startx systemd-run; do ln -s stub "$bin/$cmd"; done
+sed -e "s|^PATH=.*|PATH=$bin|" -e "s|/etc/|$root/etc/|g" -e "s|/run/|$root/run/|g" \
+    -e "s|/lib/systemd/|$root/lib/systemd/|g" -e "s|/usr/sbin/gdm3|$gdm|g" \
+    -e "s|/usr/bin/startx|$bin/startx|g" system/login-rescue > "$root/rescue"
+grep -qx "PATH=$bin" "$root/rescue"
+n=0
+fail() { echo "FAIL $n $title ($*)" >&2; exit 1; }
+check() { n=$((n + 1)); title=$1; }
+run() {
+    expected=$1; shift
+    : > "$root/actions"
+    rc=0
+    env -i PATH="$bin" SUDO_USER="${as_user:-}" SSH_CONNECTION="${remote:-}" /bin/sh "$root/rescue" "$@" > "$root/output" 2>&1 || rc=$?
+    [ "$expected" = "$rc" ] || fail "expected $expected, got $rc"
+}
+has() { grep -Fq -- "$1" "$root/${2:-actions}" || fail "missing $1"; }
+quiet() { [ ! -s "$root/actions" ] || fail 'unexpected action'; }
+boot() {
+    [ "$(readlink "$link")" = "$1" ] || fail link
+    [ "$(cat "$default")" = "$2" ] || fail default
+    [ "$(cat "$root/target")" = "$3" ] || fail target
+}
+reset_boot() {
+    ln -sfn bouncer "$link"
+    echo bouncer > "$default"
+    echo multi-user.target > "$root/target"
+    rm -f "$root/gdm.service"
+    touch "$root/bouncer.service" "$root/bouncer-deadman.timer" "$root/run/bouncer-shell"
+}
+reset_boot
+check 'Help lists all three modes.'
+run 0 --help
+for mode in status ubuntu i3; do has "$mode" output; done
+check 'An unknown command returns usage.'
+run 2 unknown
+run 2 i3 --user
+check 'Status is read-only.'
+echo session > "$root/run/bouncer/phase"
+run 0 status --plain
+has 'active (session)' output
+echo login > "$root/run/bouncer/phase"
+as_user=bob run 0 status
+has 'active (login)' output
+has alice output
+for label in bouncer multi-user.target GDM i3 tty4 SSH 'SSH service'; do has "$label" output; done
+quiet
+check 'Dry runs never elevate or change the system.'
+run 0 ubuntu --dry-run
+has gdm output
+has 'Dry run' output
+if grep -q 'closes any bouncer desktop in 3 seconds' "$root/output"; then fail countdown; fi
+quiet
+remote=yes run 0 i3 --dry-run
+has tty7 output
+quiet
+boot bouncer bouncer multi-user.target
+check 'Ubuntu restores both boot files and stops only rescue units.'
+touch "$root/stuck" "$root/login-rescue-i3.service"
+run 0 ubuntu
+boot "$unit" "$gdm" graphical.target
+has 'sleep 3'
+has 'kill --signal=SIGKILL bouncer.service'
+has 'stop login-rescue-i3.service'
+has 'stop bouncer-deadman.timer'
+[ ! -e "$root/run/bouncer-shell" ] || fail marker
+rm "$root/stuck" "$root/bouncer.service"
+check 'Ubuntu repairs a missing symlink.'
+rm "$link"
+run 0 ubuntu
+boot "$unit" "$gdm" graphical.target
+check 'Ubuntu unmasks GDM even with correct boot files.'
+touch "$root/masked"
+run 0 ubuntu
+has 'unmask gdm.service'
+check 'A failed reload still allows GDM to start.'
+reset_boot
+touch "$root/fail-reload"
+run 3 ubuntu
+has daemon-reload output
+has 'start --no-block gdm.service'
+rm "$root/fail-reload"
+check 'Failed GDM startup leaves the timer armed.'
+reset_boot
+touch "$root/fail-start"
+touch "$root/gdm.service"
+run 3 ubuntu
+[ -e "$root/bouncer-deadman.timer" ] || fail timer
+rm "$root/gdm.service"
+rm "$root/fail-start"
+touch "$root/timeout"
+run 3 ubuntu
+[ -e "$root/bouncer-deadman.timer" ] || fail timeout
+[ "$(grep -c '^sleep 1$' "$root/actions")" -eq 15 ] || fail deadline
+rm "$root/timeout"
+check 'An active default GDM stays untouched.'
+run 0 ubuntu
+touch "$root/run/bouncer-shell"
+run 0 ubuntu
+quiet
+has 'Nothing changed' output
+[ -e "$root/run/bouncer-shell" ] || fail 'root no-op deleted marker'
+boot "$unit" "$gdm" graphical.target
+check 'A missing GDM binary prevents shutdown.'
+reset_boot
+rm "$gdm"
+run 3 ubuntu
+has 'sudo apt install --reinstall gdm3' output
+quiet
+boot bouncer bouncer multi-user.target
+check 'Repeated recovery is safe.'
+touch "$gdm"
+chmod +x "$gdm"
+run 0 ubuntu
+run 0 ubuntu
+quiet
+check 'Local i3 uses the caller console without elevation.'
+touch "$root/as-root"
+as_user=alice run 3 i3
+quiet
+as_user=alice run 0 status
+has alice output
+rm "$root/as-root"
+printf 'Class=user\nName=bob\nType=tty\nVTNr=7\n' > "$root/session"
+run 0 i3
+rm "$root/session"
+has "startx $root/etc/X11/Xsession i3 -- vt4 -keeptty"
+[ "$(wc -l < "$root/actions")" -eq 1 ] || fail elevation
+run 3 i3 --user root
+quiet
+run 2 i3 --user 0
+quiet
+check 'SSH launches i3 on tty7 only after identifying a greeter.'
+remote=yes
+printf 'Class=greeter\nName=gdm\nType=wayland\nVTNr=1\n' > "$root/session"
+rm "$bin/startx"
+run 3 i3
+has startx output
+quiet
+ln -s stub "$bin/startx"
+chmod -x "$root/etc/X11/Xsession"
+run 3 i3
+has Xsession output
+quiet
+chmod +x "$root/etc/X11/Xsession"
+touch "$root/race"
+run 3 i3
+[ "$(cat "$root/actions")" = sudo ] || fail 'session changed during authentication'
+rm "$root/race"
+printf 'Class=greeter\nName=gdm\nType=wayland\nVTNr=1\n' > "$root/session"
+run 0 i3 --user bob
+for part in sudo 'stop gdm.service' systemd-run --service-type=exec TimeoutStartSec=15s login-rescue-i3 User=bob PAMName=login TTYPath=/dev/tty7 StandardInput=tty \
+    "startx $root/etc/X11/Xsession i3 -- vt7 -keeptty"; do has "$part"; done
+check 'Existing desktops and failed inventories prevent a second launch.'
+printf 'Class=user\nName=alice\nType=x11\nVTNr=3\n' > "$root/session"
+run 0 i3
+has F3 output
+quiet
+run 3 i3 --user bob
+quiet
+touch "$root/vanished"
+run 3 i3
+quiet
+rm "$root/vanished"
+printf 'Class=user\nName=alice\nType=tty\nVTNr=4\n' > "$root/session"
+echo tty4 > "$root/xinit"
+run 0 i3
+has xinit output
+has F4 output
+quiet
+run 3 i3 --user bob
+quiet
+printf 'Class=user\nName=alice\nType=tty\nVTNr=7\n' > "$root/session"
+echo tty7 > "$root/xinit"
+touch "$root/login-rescue-i3.service"
+for mode in status i3; do
+    run 0 "$mode"
+    has xinit output
+    has F7 output
+    quiet
+done
+run 3 i3 --user bob
+quiet
+rm "$root/xinit" "$root/login-rescue-i3.service"
+touch "$root/broken"
+run 3 i3
+quiet
+rm "$root/broken" "$root/session"
+check 'SSH i3 preserves the boot configuration.'
+reset_boot
+touch "$root/login-rescue-i3.service"
+run 3 i3
+quiet
+rm "$root/login-rescue-i3.service"
+echo session > "$root/run/bouncer/phase"
+run 3 i3
+quiet
+echo login > "$root/run/bouncer/phase"
+run 0 i3
+has 'stop bouncer.service'
+boot bouncer bouncer multi-user.target
+echo "PASS login-rescue $n tests"
