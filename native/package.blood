@@ -1,0 +1,14 @@
+/// `bouncernative`: the only package that talks to C. `bouncer.h` is the contract.
+Package {
+    name: "bouncernative"
+    version: "0.1.0"
+    ffi: Ffi {
+        symbols: ["bouncer_*"]
+        linux: Link {
+            c_sources: ["pam.c", "sys.c", "draw.c"]
+            include_dirs: ["."]
+            c_flags: ["-O2", "-std=gnu11", "-Wall", "-Wextra", "-I/usr/include/freetype2", "-I/usr/include/cairo"]
+            libs: ["pam", "cairo", "freetype", "X11", "Xrandr"]
+        }
+    }
+}

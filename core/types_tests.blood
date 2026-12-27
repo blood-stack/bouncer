@@ -1,0 +1,5 @@
+namespace bouncercore
+
+test "a control keeps its power action" {
+    assert Control.PowerItem { action: Power.Off } != Control.PowerItem { action: Power.Restart }
+}

@@ -1,0 +1,10 @@
+/// `bouncer`: the greeter, exit button, login worker and seat daemon.
+Package {
+    name: "bouncer"
+    version: "0.1.0"
+    entry: "bouncer.main"
+    deps: [
+        Dep { name: "bouncercore" }
+        Dep { name: "bouncernative", allow_ffi: true }
+    ]
+}

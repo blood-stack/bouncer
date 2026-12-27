@@ -1,0 +1,10 @@
+/// PAM boundary (`pam.c`). `handle` is an opaque `pam_handle_t *` owned by C.
+namespace bouncernative
+
+pub extern service bouncernative.Pam {
+    fn auth(fd: i32, service_name: std.ffi.CStr, user: std.ffi.CStr, tty: std.ffi.CStr, mut handle: u64) -> i32 = "bouncer_pam_auth"
+    fn putenv(handle: u64, assignment: std.ffi.CStr) -> i32 = "bouncer_pam_putenv"
+    fn open(handle: u64) -> i32 = "bouncer_pam_open"
+    fn run(handle: u64, user: std.ffi.CStr, path: std.ffi.CStr, arg: std.ffi.CStr) -> i32 = "bouncer_pam_run"
+    fn close(handle: u64) = "bouncer_pam_close"
+}

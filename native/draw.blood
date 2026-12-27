@@ -1,0 +1,29 @@
+/// Cairo, FreeType and X11 boundary (`draw.c`).
+namespace bouncernative
+
+@derive(Copy)
+@repr(C)
+pub struct bouncernative.DrawEvent {
+    kind: i32
+    x: i32
+    y: i32
+    keysym: u32
+    modifiers: u32
+    text: [u8; 32]
+}
+
+pub extern service bouncernative.Draw {
+    fn open_x(font: std.ffi.CStr, brand_font: std.ffi.CStr) -> i32 = "bouncer_draw_open_x"
+    fn open_close_button() -> i32 = "bouncer_draw_open_close_button"
+    fn ping() -> i32 = "bouncer_draw_ping"
+    fn open_image(w: i32, h: i32, font: std.ffi.CStr, brand_font: std.ffi.CStr) -> i32 = "bouncer_draw_open_image"
+    fn size(mut x: i32, mut y: i32, mut w: i32, mut h: i32) = "bouncer_draw_size"
+    fn rect(x: f64, y: f64, w: f64, h: f64, radius: f64, rgb: u32, stroke: f64) = "bouncer_draw_rect"
+    fn circle(cx: f64, cy: f64, r: f64, rgb: u32, stroke: f64) = "bouncer_draw_circle"
+    fn icon(icon: i32, x: f64, y: f64, size: f64, rgb: u32) = "bouncer_draw_icon"
+    fn text(face: i32, x: f64, y: f64, size: f64, rgb: u32, utf8: std.ffi.CStr) -> f64 = "bouncer_draw_text"
+    fn measure(face: i32, size: f64, utf8: std.ffi.CStr) -> f64 = "bouncer_draw_measure"
+    fn present() -> i32 = "bouncer_draw_present"
+    fn save_png(path: std.ffi.CStr) -> i32 = "bouncer_draw_save_png"
+    fn event(timeout_ms: i32, socket_fd: i32, mut out: bouncernative.DrawEvent) -> i32 = "bouncer_draw_event"
+}

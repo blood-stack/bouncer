@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# build: type-check the workspace with Blood, then build ./bouncer once app/main.blood exists.
+#
+# Blood is the toolchain: this is the one command that turns the checkout into a runnable
+# `bouncer` binary at the repository root.
+#
+# usage: build [--check] [--dry-run] [-h|--help]
+#   --check    type-check core, native and app only; build nothing
+#   --dry-run  show what would run; change nothing
+# Environment: BLOOD_CC (default: this repo's scripts/cc),
+#              BLOOD_TOOLCHAIN (default 0.0.23)
+# Exit: 0 checked (and built), 1 failed, 2 usage, 3 missing tool
+#
+# examples:
+#   scripts/build --check        the workspace gate
+#   scripts/build                check, then build ./bouncer
+set -euo pipefail
+
+usage() {
+  sed -n '2,18p' "$0" | sed 's/^# /  /; s/^#//'
+}
+die() { local code=$1; shift; printf 'error: %s\n' "$*" >&2; exit "$code"; }
+
+check_only=0
+dry=0
+for a in "$@"; do
+  case "$a" in
+    -h|--help) usage; exit 0 ;;
+    --check) check_only=1 ;;
+    --dry-run) dry=1 ;;
+    *) printf 'error: unknown option: %s\n' "$a" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+out=${BOUNCER_BIN:-$root/bouncer}
+export PATH="$HOME/.blood/bin:$PATH"
+export BLOOD_TOOLCHAIN="${BLOOD_TOOLCHAIN:-0.0.23}"
+export BLOOD_CC="${BLOOD_CC:-$root/scripts/cc}"
+
+command -v blood >/dev/null || die 3 'blood not found; install it under ~/.blood/bin (see bloodlang.dev)'
+[ -x "$BLOOD_CC" ] || die 3 "compiler wrapper not executable: $BLOOD_CC (set BLOOD_CC or install clang-19)"
+
+has_main=0
+[ -f "$root/app/main.blood" ] && grep -qE '^(pub )?fn main' "$root/app/main.blood" && has_main=1
+build=1
+[ "$check_only" -eq 1 ] && build=0
+[ "$has_main" -eq 0 ] && build=0
+
+if [ "$dry" -eq 1 ]; then
+  printf 'would run: blood check core native app\n'
+  if [ "$build" -eq 1 ]; then
+    printf 'would run: blood build bouncer.main -o %s\n' "$out"
+  else
+    printf 'would skip: app/main.blood has no program entry yet (the cli-main card adds it)\n'
+  fi
+  exit 0
+fi
+
+(cd "$root" && blood check core native app) || die 1 'blood check failed'
+if [ "$build" -eq 0 ]; then
+  if [ "$has_main" -eq 0 ]; then
+    printf 'checked core native app; app/main.blood has no program entry yet, so nothing to build (the cli-main card adds it)\n'
+  else
+    printf 'checked core native app (--check: no build)\n'
+  fi
+  exit 0
+fi
+(cd "$root" && blood build bouncer.main -o "$out") || die 1 'blood build failed'
+chmod 755 "$out"
+printf 'built %s\n' "$out"

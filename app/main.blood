@@ -1,0 +1,12 @@
+/// Entry point. The `daemon` card replaces this stub with subcommand dispatch.
+namespace bouncer
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio, bouncernative.Pam, bouncernative.Sys, bouncernative.Draw } {
+        if bouncernative.Sys.term_requested() >= 0 { return 1 }
+        if bouncernative.Draw.ping() >= 0 { return 1 }
+        if bouncernative.Pam.open(0u64) >= 0 { return 1 }
+        std.sys.Stdio.eprintln("bouncer: C boundary linked; no command is implemented yet")
+    }
+    0
+}

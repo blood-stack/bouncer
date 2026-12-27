@@ -1,0 +1,34 @@
+/// Messages between greeter and daemon, plus shared UI types. `Request` can carry a password: never print one.
+namespace bouncercore
+
+@derive(Copy, Eq, std.Show)
+pub enum Power { Suspend, Restart, Off }
+
+@derive(Eq, std.Show)
+pub enum Request {
+    Hello,
+    Begin { user: str },
+    Answer { text: str },
+    Cancel,
+    AdminBegin { user: str },
+    Create { user: str, password: str },
+    PowerAct { action: Power },
+    Console,
+}
+
+@derive(Eq, std.Show)
+pub enum Reply {
+    Users { names: Vec<str> },
+    Prompt { secret: bool, text: str },
+    Info { text: str },
+    Failed { text: str },
+    Accepted,
+    AdminAccepted,
+    Created { user: str },
+}
+
+@derive(Copy, Eq, std.Show)
+pub struct Rect { x: i32, y: i32, w: i32, h: i32 }
+
+@derive(Copy, Eq, std.Show)
+pub enum Control { Field, Eye, Back, CreateAccount, PowerButton, ShellItem, PowerItem { action: Power }, None }

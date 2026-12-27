@@ -1,0 +1,26 @@
+/// Process, descriptor, console and account boundary (`sys.c`).
+namespace bouncernative
+
+@derive(Copy)
+@repr(C)
+pub struct bouncernative.FdPair { a: i32, b: i32 }
+
+/// `argv` and `envp` are blocks of NUL-terminated strings back to back.
+pub extern service bouncernative.Sys {
+    fn socketpair(mut out: bouncernative.FdPair) -> i32 = "bouncer_socketpair"
+    fn spawn(user: std.ffi.CStr, argv: [u8], envp: [u8], fd3: i32, fd4: i32, log_path: std.ffi.CStr) -> i32 = "bouncer_spawn"
+    fn wait_any(mut status: i32) -> i32 = "bouncer_wait_any"
+    fn kill(pid: i32, sig: i32) -> i32 = "bouncer_kill"
+    fn poll2(a: i32, b: i32, timeout_ms: i32) -> i32 = "bouncer_poll2"
+    fn read(fd: i32, mut buf: [u8]) -> i32 = "bouncer_read"
+    fn write_all(fd: i32, buf: [u8]) -> i32 = "bouncer_write_all"
+    fn term_requested() -> i32 = "bouncer_term_requested"
+    fn vt_activate(vt: i32) -> i32 = "bouncer_vt_activate"
+    fn random(mut buf: [u8]) -> i32 = "bouncer_random"
+    fn write_private(path: std.ffi.CStr, owner: std.ffi.CStr, buf: [u8]) -> i32 = "bouncer_write_private"
+    fn in_group(user: std.ffi.CStr, group: std.ffi.CStr) -> i32 = "bouncer_in_group"
+    fn harden() -> i32 = "bouncer_harden"
+    fn wipe(mut buf: [u8]) = "bouncer_wipe"
+    fn run_stdin(argv: [u8], input: [u8]) -> i32 = "bouncer_run_stdin"
+    fn rescue_connect() -> i32 = "bouncer_rescue_connect"
+}

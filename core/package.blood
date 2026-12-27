@@ -1,0 +1,6 @@
+/// `bouncercore`: pure, testable greeter and seat logic. Zero C, files, processes or environment.
+Package {
+    name: "bouncercore"
+    version: "0.1.0"
+    caps: []
+}

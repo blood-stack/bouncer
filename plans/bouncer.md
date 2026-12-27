@@ -278,7 +278,8 @@ int  bouncer_pam_run(void *handle, const char *user, const char *path, const cha
 void bouncer_pam_close(void *handle);
 
 int  bouncer_socketpair(int out[2]);
-int  bouncer_spawn(const char *user, const char *const *argv, const char *const *envp,
+/* argv and envp are blocks of NUL-terminated strings back to back; the length counts every NUL. fd -1 = none. */
+int  bouncer_spawn(const char *user, const char *argv, size_t argv_len, const char *envp, size_t envp_len,
                    int fd3, int fd4, const char *log_path);
 int  bouncer_wait_any(int *status);          /* WNOHANG; 0 when no child has exited */
 int  bouncer_kill(int pid, int signal);
@@ -292,7 +293,7 @@ int  bouncer_write_private(const char *path, const char *owner, const void *buf,
 int  bouncer_in_group(const char *user, const char *group);
 int  bouncer_harden(void);                   /* RLIMIT_CORE 0, PR_SET_DUMPABLE 0, mlockall */
 void bouncer_wipe(void *buf, size_t n);
-int  bouncer_run_stdin(const char *const *argv, const void *input, size_t n); /* waits, returns exit code */
+int  bouncer_run_stdin(const char *argv, size_t argv_len, const void *input, size_t n); /* waits, returns exit code */
 
 int  bouncer_draw_open_x(const char *font, const char *brand_font);
 int  bouncer_draw_open_close_button(void);     /* small raised window, top right of the primary monitor */
@@ -524,7 +525,8 @@ prompts and authd integration.
 
 ## 8. Order and approval gates
 
-1. [x] Approve this plan. Orchestrator runs `bootstrap`.
+1. [x] Approve this plan. Orchestrator runs `bootstrap`. Done 2026-12-27: `./bouncer` links PAM, cairo,
+   freetype, X11 and Xrandr and exits 0. `argv` and `envp` became byte blocks, because `Vec<str>` cannot cross the C ABI.
 2. [ ] **Ask user:** launch workers. Run the core, native and rescue cards at most three at a time, then `greet` and
    `worker` together, then `daemon`. The orchestrator reruns each done-check and reads each diff before merging.
 3. [ ] Review the look with `./bouncer greet --demo` and the offscreen renders. Kevin approves it.
@@ -551,7 +553,7 @@ No remote exists yet. Creating one, and pushing, waits for Kevin to choose a rep
 
 ## 10. Risks and unverified points
 
-- Blood signatures and `bouncer.h` bindings have not been compiled. `bootstrap` proves them before workers start.
+- The `bouncer.h` bindings compile and link. The Blood signatures inside the cards have not been compiled.
 - Starting a new Xorg after the greeter causes a brief black screen. Isolation is worth it in version 1.
 - Killing a frozen NVIDIA Xorg may leave the console black. The VM cannot prove this; step 9 tests it with SSH open. If
   it fails, do not run `enable`.
