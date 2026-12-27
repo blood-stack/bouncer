@@ -2,6 +2,7 @@
 
 Approved 2026-12-27. Worker prompt: `prompts/bouncer-card.md`. Launching workers, and every `sudo` step, needs
 separate approval.
+Login recovery commands: [login-rescue.md](login-rescue.md), to be built before any host trial.
 
 ## 1. Context
 
