@@ -1,0 +1,6 @@
+/bouncer
+/build/
+/.blood/
+/.worktrees/
+/vm/
+__pycache__/
