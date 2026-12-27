@@ -150,7 +150,8 @@ never touches the real login.
 
 1. [x] Kevin requested execution of the three cards on 2026-12-27. Installation and live checks stay separate.
 2. [x] Build `login-rescue` and its tests, then the install option and the skill.
-3. [ ] **Ask user, sudo:** `sudo scripts/install --rescue-only`.
+3. [ ] Install with `sudo scripts/install --rescue-only`. Kevin approved the rescue-only install on 2026-12-27.
+   The non-interactive check required a password and installed nothing. Run it in a personal terminal.
 4. [ ] Run `login-rescue status` and `login-rescue ubuntu` under GDM. The second must report that nothing changed.
 5. [ ] **Kevin, after saving work:** sign out of i3. On Ctrl+Alt+F3, sign in and run `login-rescue i3`. Check all three
    monitors and sound, then exit i3 and confirm that the shell returns.
@@ -166,7 +167,7 @@ never touches the real login.
   `sh -n` on each script, `shellcheck system/login-rescue scripts/test-login-rescue` and
   `scripts/build --check` passed. Only the test copy redirects paths. Stubs cover a login during sudo,
   a hung stop, a failed GDM start and an accepted start that never becomes active.
-- [x] Installer. The initial preview exited 127 with the installer absent. `scripts/install --rescue-only --dry-run`
+- [x] Installer (`435f05c`). The initial preview exited 127 with the installer absent. `scripts/install --rescue-only --dry-run`
   now lists only `/usr/local/sbin/login-rescue` and exits 0. Two staged installs matched the command at mode 0755.
   Invalid directories exited 2 and a symlink destination exited 3. The test suite checks staging and preview safety.
   Bash syntax, ShellCheck and the workspace check passed. See [manual checks](../docs/smoke-tests.md).
@@ -175,6 +176,10 @@ never touches the real login.
   in the notes and fixing stale measurements, all seven passed. The routing proxy went from 73/81 to 75/83
   with no changes to the original predictions. Five previous trim failures and 27 catalog discrepancies remain.
   Added the skill to `sync-paths` and verified its live bytes after scoped `refresh-config`.
+- Host preflight from the checkout on 2026-12-27. `system/login-rescue status --plain` reported GDM active,
+  both Ubuntu boot values, `graphical.target` and bouncer inactive. `system/login-rescue ubuntu --dry-run --plain`
+  reported no change. `system/login-rescue i3 --dry-run --plain` found the existing desktop on tty2.
+  All three exited 0. These checks used the source copy and did not start or stop a service.
 - Rollback before installation is a source revert. After installation, keep the rescue command available until
   GDM is active and the normal boot settings are verified. Do not start a bouncer trial during these cards.
 
