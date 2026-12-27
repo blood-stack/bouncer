@@ -16,7 +16,7 @@ while [ $# -gt 0 ]; do
 done
 root=$(cd "$(dirname "$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)")" && pwd)
 cd "$root"
-grep -q "### Card \`$card\`" plans/bouncer.md \
+grep -qF "**\`$card\`**" plans/bouncer.md \
   || { echo "error: no card $card in the plan" >&2; exit 2; }
 [ -f prompts/bouncer-card.md ] || { echo "error: prompts/bouncer-card.md is missing" >&2; exit 2; }
 
