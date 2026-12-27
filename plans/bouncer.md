@@ -498,7 +498,8 @@ The worker writes the harness. **Ask the user before downloading the image and g
 The orchestrator runs `scripts/vm prepare` and `scripts/vm run` in the worker's checkout and returns the results.
 Independent checks can run in parallel on separate overlays. Missing evidence blocks completion.
 
-**`docs`** — follow the house README shape with a real VM screenshot. `docs/rescue.md` must fit on one phone screen.
+**`docs`** — extend the existing README with a real VM screenshot once the greeter works. Keep the verified CLI
+quickstart. `docs/rescue.md` must fit on one phone screen.
 
 ## 7. Worker prompt
 
@@ -568,7 +569,13 @@ prompts and authd integration.
 10. [ ] Run a second trial. Hold the rescue key, confirm the text login, then let the timer expire, to prove that the revert works on this NVIDIA machine.
 11. [ ] **Ask user, sudo:** `sudo bouncer-ctl enable`, then reboot. gdm3 stays installed permanently as the fallback.
 
-No remote exists yet. Creating one, and pushing, waits for Kevin to choose a repository and visibility.
+### Public repository
+
+- [x] Publish the public repository at `blood-stack/bouncer` and track `origin/main`.
+- [x] Document the standalone command with real terminal output and prepare a social preview.
+  The installer preview showed only `/usr/local/sbin/login-rescue` and the stub suite passed 16 tests.
+  Keep the display manager marked experimental. The later `docs` card still needs VM evidence.
+- [ ] Upload the social preview in GitHub settings. Leave the homepage and release empty until a demo or version exists.
 
 ## 9. Verification
 
