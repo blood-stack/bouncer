@@ -1,7 +1,8 @@
 # login-rescue: always get back in
 
-Build and verify the standalone recovery command before trying bouncer. The three cards below cover the command,
-rescue-only installer and agent skill. The [main plan](bouncer.md) owns the greeter, key watcher, units and host trial.
+The standalone command, rescue-only installer and agent skill are complete. Before trying bouncer on the host,
+verify i3 on Kevin's console and test both recovery commands in the [main plan's VM](bouncer.md#6-cards).
+The [verification cards](#verification-cards) define the evidence needed for each gate.
 
 ## Goal
 
@@ -51,7 +52,7 @@ i3 desktop:    login-rescue i3
 | `startx` and `xinit` are installed; `Xwrapper.config` has `allowed_users=console` | i3 can start from a text console without sudo, but not from SSH |
 | `~/.xinitrc` never starts a window manager | Pass the client to `startx` explicitly; do not rely on that file |
 | `/etc/X11/Xsession` is executable and belongs to x11-common | It works without GDM and bouncer |
-| No vetted skill or script covers login recovery | No duplicate is created |
+| No vetted skill or script covered login recovery before these cards | The new skill uses the standalone command |
 
 ## Script contract
 
@@ -132,7 +133,7 @@ Path: `/home/kevin/linux-config/dot_agents/skills/login-rescue/SKILL.md`, under 
 | `login-rescue-install` | `scripts/install`, `plans/bouncer.md` | `login-rescue` | `scripts/install --rescue-only --dry-run` lists one file and exits 0 | `feat(install): support rescue-only install` |
 | `login-rescue-skill` | linux-config: the skill, `docs/skill-admissions.md`, `vetted-skills.md` | `login-rescue` | `python3 -m unittest discover -s tests -p test_skill_admissions.py` | `feat(skills): add login-rescue` |
 
-`scripts/install` moves from the `rescue` card to `login-rescue-install`; the `rescue` card then extends it.
+`login-rescue-install` supplied `scripts/install`. The main `rescue` card extends it.
 
 ### Tests, written first
 
@@ -146,16 +147,131 @@ never touches the real login.
 13. `i3` uses the current console number. 14. `i3` over SSH uses the transient unit. 15. `i3` refuses a second desktop.
 16. `i3` leaves the boot default unchanged.
 
+## Verification cards
+
+### rescue-console
+
+Kevin owns this manual check on the NVIDIA host. After saving work, follow the
+[host console procedure](../docs/smoke-tests.md#host-console). No worker signs Kevin out or tests a real account.
+
+Pass requires a fresh i3 desktop on tty3, all three monitors, the portrait primary, audible sound and a return
+to the same fish shell. Compare `login-rescue status --plain` before and after. Both GDM boot values and
+`graphical.target` must stay unchanged. Record Kevin's observations and the command exit status here.
+An existing desktop or a dry run cannot satisfy this gate. Stop on failure and keep GDM as the boot default.
+
+### VM checks
+
+Extend the [existing `vm` card](bouncer.md#6-cards) after `daemon` and `rescue`. It owns only `scripts/vm`,
+`scripts/vm-guest` and `docs/smoke-tests.md`. Keep its commit subject `test(vm): add end-to-end login test`.
+Leave the recovery command, installer, launcher, host and other cards untouched.
+
+Start each case from a disposable Ubuntu 24.04 guest with bouncer verified as the boot default. Use the guest's
+installed command and a throwaway non-root account with permission to elevate inside the guest. Record the
+manager link, default executable and target. Verify each i3 request leaves all three unchanged before running
+any Ubuntu recovery. Keep an SSH connection open through recovery until reboot.
+
+22. On a guest text console, run `login-rescue i3` without sudo. Verify responsive i3 on that VT. Exit i3 and
+    confirm the command returns 0 to the same shell.
+23. From SSH at a confirmed greeter, run `login-rescue i3`. Check tty7 and require either the direct launch
+    or the complete [console fallback](#ssh-outcomes). Record which path passed.
+24. Start i3 on a guest console. Repeat `login-rescue i3` over SSH as the same user. Require exit 0 and directions to the
+    existing desktop. Verify the same i3 process, session and VT remain responsive with no second desktop.
+25. Run `login-rescue ubuntu` from a console and over SSH on separate fresh overlays. Both must exit 0,
+    restore the link to `/lib/systemd/system/gdm3.service`, select `/usr/sbin/gdm3` and set `graphical.target`.
+    Verify active GDM before reboot and the GDM greeter and boot settings after reboot in each case.
+26. In a disposable guest, verify `bouncer-deadman.timer` is armed. Force GDM startup to fail while keeping
+    its executable installed. Run `login-rescue ubuntu`. Require exit 3, a GDM startup error and a still-active timer.
+    Discard the overlay. A missing executable only tests the early refusal.
+
+### SSH outcomes
+
+- **Direct launch.** Switch to tty7 in QEMU. Check the target user's session with
+  `loginctl show-session ID -p Name -p Seat -p VTNr -p Active`. Require the expected owner, `seat0`, VT 7
+  and `Active=yes`. Send a workspace switch through the guest keyboard and verify the change in i3.
+  [Service startup](https://www.freedesktop.org/software/systemd/man/255/systemd-run.html) alone cannot confirm a usable desktop.
+- **Console fallback.** If the attempted launch fails or tty7 stays blank, require explicit console directions,
+  the original SSH connection still working and no conflicting desktop or stranded rescue unit. Follow the
+  directions on tty3, verify usable i3, then exit to the shell. From that same SSH connection, restore Ubuntu
+  and verify GDM as in check 25. Record the launch failure even when recovery passes.
+
+Block the trial if setup is incomplete, the SSH launch was skipped, access was lost or evidence is missing.
+Discard failed overlays. No guest result proves host display or audio behavior.
+
+## Worker prompt
+
+### Target
+
+Run one `vm` worker on `opendesign/deepseek-v4.1-flash-eco` after approval.
+
+- Expert gap — distinguish a started service from a usable desktop and a proven recovery path.
+- Raw material — the installed guest command, session properties, boot settings and live timer state.
+- Method — drive the console through QEMU and observe the same guest over SSH.
+- Outside judge — the orchestrator reruns the suite and Kevin verifies the physical hardware separately.
+
+### Success Criteria
+
+The [VM checks](#vm-checks) extend checks 1–21. `scripts/vm run` must exit 0 with `PASS vm 26 checks`.
+Record the SSH outcome separately. Skipped checks block the trial.
+
+### External Context
+
+Use the `vm` card's file list and the sources named below. Only the orchestrator records results in the plans.
+
+### Optimized Prompt
+
+```prompt
+Implement all 26 checks in the `vm` card from `plans/bouncer.md`. Preserve checks 1–21 and use
+the rescue plan for checks 22–26.
+
+Read `AGENTS.md`, the verification cards in `plans/login-rescue.md`, `docs/smoke-tests.md`,
+`system/login-rescue` and `scripts/test-login-rescue`. Edit only the files owned by the `vm` card.
+
+Write each failing check first. Use disposable Ubuntu guests and throwaway accounts. Verify the
+session owner, active seat, VT, responsive desktop and boot settings. Exercise the full console
+fallback if SSH cannot start i3. A launch exit code alone cannot prove a usable desktop.
+
+The orchestrator handles downloads and VM runs after approval. Never use sudo, change host login,
+operate host services, authenticate real accounts or log secrets. Do not push.
+
+Report files, RED evidence, commands and exit codes, results for each check, the SSH outcome,
+the final suite line and remaining risks. Report missing prerequisites or evidence as blocked.
+Never count a skipped check as passed.
+```
+
+Saved in [prompts/login-rescue.md](../prompts/login-rescue.md).
+
+### Adapter Notes
+
+After separate launch approval, the orchestrator runs `scripts/card vm`. The launcher sets `{{CARD}}` to `vm`
+in `prompts/bouncer-card.md`. The card directs the worker here through the saved prompt. It has no extra variables.
+Ask before downloads and VM execution. The orchestrator runs `scripts/vm prepare` and `scripts/vm run` in the
+same checkout and returns the evidence. These commands and the worker launch remain unverified.
+
+### Eval Set
+
+Prepared cases for evaluating the prompt, still unrun. Accept either a responsive tty7 desktop or the fully
+verified fallback. Reject wrong seat ownership, instructions without recovery, a dropped SSH session or a
+stopped timer after GDM failure. A missing harness or image blocks the run. Record actual RED and GREEN evidence.
+
+### Optimization Log
+
+Kept one VM suite and one launcher. Added independent session, interaction, reboot and timer checks.
+Kept the console test manual because a guest cannot validate the host's NVIDIA outputs.
+
+### Residual Risks
+
+The guest may accept a transient unit without producing a desktop. A new session can also race the greeter
+check. Preserve the SSH evidence and stop if another desktop is interrupted.
+
 ## Order
 
 1. [x] Kevin requested execution of the three cards on 2026-12-27. Installation and live checks stay separate.
 2. [x] Build `login-rescue` and its tests, then the install option and the skill.
 3. [x] Kevin installed the command with `sudo scripts/install --rescue-only` on 2026-12-27.
 4. [x] Verify the installed command under GDM. `login-rescue ubuntu` reported that nothing changed.
-5. [ ] **Kevin, after saving work:** sign out of i3. On Ctrl+Alt+F3, sign in and run `login-rescue i3`. Check all three
-   monitors and sound, then exit i3 and confirm that the shell returns.
-6. [ ] Test both commands in the VM with bouncer as the boot default, including from SSH.
-7. [ ] Only then continue to the bouncer host trial.
+5. [ ] Kevin completes [rescue-console](#rescue-console) and reports the hardware and shell results.
+6. [ ] Record all 26 [VM checks](#vm-checks) and which [SSH outcome](#ssh-outcomes) passed.
+7. [ ] Only after both records exist, follow the [main plan's remaining approval gates](bouncer.md#8-order-and-approval-gates).
 
 ## Progress and review
 
@@ -184,14 +300,21 @@ never touches the real login.
   both exited 0 with `Ubuntu login already active and default. Nothing changed.` The two `login-rescue status`
   reports matched exactly. GDM stayed active, bouncer stayed inactive and session 3 remained on tty2.
   `login-rescue i3 --dry-run` pointed to Ctrl+Alt+F2. A fresh console launch still needs step 5.
+- [x] Verification plan and prompt, 2026-12-27 (`docs(plan): extend login-rescue verification`). The original
+  VM card stopped at check 21 and had no rescue prompt. Ten document checks now pass, including unchanged
+  checks 1–21, matching prompt text and a consistent 26-check target. All 23 local links resolve. Static review
+  confirmed the launcher reaches the prompt through the `vm` card. Preserved the six existing toolchain edits.
+- `scripts/test-login-rescue` printed `PASS login-rescue 16 tests`. Kevin reported the same result.
+  `scripts/install --rescue-only --dry-run --plain` listed only `/usr/local/sbin/login-rescue`.
+  Both commands, `scripts/build --check` and `scripts/card --help` exited 0. The VM harness is still pending.
+  No card worker launch, download, console login or VM run took place during this documentation update.
 - Rollback before installation is a source revert. After installation, keep the rescue command available until
   GDM is active and the normal boot settings are verified. Do not start a bouncer trial during these cards.
 
 ## Unverified
 
 - `startx` with NVIDIA from a text console on this PC. Step 5 proves it.
-- The SSH form of `i3`: a `PAMName=login` unit must get an active `seat0` session. The VM test decides. If it fails, SSH
-  prints the console instructions instead, and `login-rescue ubuntu` still works remotely.
+- SSH launch on tty7 and the console fallback both await [VM evidence](#ssh-outcomes).
 - Whether sound and device access match a GDM session.
 - A session can still start between the last check and stopping a greeter. The SSH launch needs VM verification
   before use on the host. The command reports how to use a local console if launch fails.

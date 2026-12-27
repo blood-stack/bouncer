@@ -374,7 +374,7 @@ Each card owns `X.blood` and `X_tests.blood`, plus the extra files shown. No two
 | `bar` | `app/bar` | native-draw, native-sys | `scripts/check app/bar.blood 5` | `feat(app): add always-available exit button` |
 | `worker` | `app/worker` | wire, session, native-pam, native-sys | `scripts/check app/worker.blood 5` | `feat(app): add login worker` |
 | `daemon` | `app/daemon`, `app/main` (`app/main.blood` only) | wire, accounts, session, seat, native-sys, greet, bar, worker | `scripts/check app/daemon.blood 8 && scripts/build` | `feat(app): add seat daemon and entry point` |
-| `vm` | `scripts/vm`, `scripts/vm-guest`, `docs/smoke-tests.md` | daemon, rescue | `scripts/vm run` prints `PASS vm 21 checks` | `test(vm): add end-to-end login test` |
+| `vm` | `scripts/vm`, `scripts/vm-guest`, `docs/smoke-tests.md` | daemon, rescue | `scripts/vm run` prints `PASS vm 26 checks` | `test(vm): add end-to-end login test` |
 | `docs` | `README.md`, `docs/rescue.md`, `assets/screenshot.png` | vm | `test -s README.md -a -s docs/rescue.md -a -s assets/screenshot.png` | `docs: add README and rescue guide` |
 
 ### Card details
@@ -460,9 +460,10 @@ cookie, runs `xsession`, then closes the session.
 exits 2. `daemon` refuses to run unless it is root. Logs name phases and exit codes, never usernames typed by a guest or
 any answer.
 
-**`vm`** — boot an Ubuntu 24.04 cloud image with a throwaway overlay, a NoCloud seed made by `xorriso`, and SSH forwarded
-to localhost. **Ask the user before downloading the image and guest packages.** Drive keys through QEMU's monitor and
-judge results over SSH. The 21 checks:
+**`vm`** — read and follow the [rescue worker prompt](../prompts/login-rescue.md) and
+[acceptance criteria for checks 22–26](login-rescue.md#vm-checks). Use one suite for all 26 checks.
+Boot an Ubuntu 24.04 cloud image with a throwaway overlay, a NoCloud seed made by `xorriso`, and SSH forwarded
+to localhost. Drive keys through QEMU's monitor and judge results over SSH.
 
 1. The greeter appears and tty2 has a getty.
 2. A wrong password is refused.
@@ -487,8 +488,15 @@ judge results over SSH. The 21 checks:
 19. With no input at all, freezing Xorg, the greeter or the bar opens the shell prompt within 6 seconds.
 20. A slow PAM reply of 30 seconds does not trigger the watchdog.
 21. One open SSH session survives sign-in, logout, a frozen Xorg, `bouncer-ctl shell` and `revert`.
+22. `login-rescue i3` starts on the caller's console and returns to the same shell on exit.
+23. SSH starts usable i3 on tty7 or proves the complete console fallback.
+24. A second i3 request preserves the existing desktop without starting another.
+25. `login-rescue ubuntu` restores GDM across a reboot from both the console and SSH, in separate runs.
+26. A failed GDM start returns exit code 3 and leaves the armed recovery timer running.
 
-Setup is a separate `scripts/vm prepare`, and independent checks run in parallel, so each run stays short.
+The worker writes the harness. **Ask the user before downloading the image and guest packages or running the VM.**
+The orchestrator runs `scripts/vm prepare` and `scripts/vm run` in the worker's checkout and returns the results.
+Independent checks can run in parallel on separate overlays. Missing evidence blocks completion.
 
 **`docs`** — follow the house README shape with a real VM screenshot. `docs/rescue.md` must fit on one phone screen.
 
@@ -548,9 +556,9 @@ prompts and authd integration.
    `worker` together, then `daemon`. The orchestrator reruns each done-check and reads each diff before merging.
 3. [ ] Review the look with `./bouncer greet --demo` and the offscreen renders. Kevin approves it.
 4. [ ] The orchestrator reviews all C and every privileged path by hand.
-5. [ ] **Ask user:** download the VM image. All 21 VM checks must pass.
-6. [ ] Complete the [login-rescue gates](login-rescue.md#order), including separate approval for
-   `sudo scripts/install --rescue-only`, host console and VM checks. Then **ask user, sudo:** `scripts/install --dry-run`, then `sudo scripts/install`. GDM is still in charge.
+5. [ ] **Ask user** before VM setup and execution. Record all 26 passing checks, including the SSH outcome.
+6. [ ] Confirm both [login-rescue gates](login-rescue.md#order), including Kevin's separate host console test.
+   Then **ask user, sudo:** `scripts/install --dry-run`, then `sudo scripts/install`. GDM is still in charge.
 7. [ ] **Kevin, phone on mobile data, Wi-Fi off:** reboot and leave the PC at the GDM login screen. Run the mosh
    command, then `sudo bouncer-ctl status`. Repeat once from the GRUB rescue entry. Do not continue if either fails.
    Keep a phone session open during the trial.
