@@ -150,9 +150,8 @@ never touches the real login.
 
 1. [x] Kevin requested execution of the three cards on 2026-12-27. Installation and live checks stay separate.
 2. [x] Build `login-rescue` and its tests, then the install option and the skill.
-3. [ ] Install with `sudo scripts/install --rescue-only`. Kevin approved the rescue-only install on 2026-12-27.
-   The non-interactive check required a password and installed nothing. Run it in a personal terminal.
-4. [ ] Run `login-rescue status` and `login-rescue ubuntu` under GDM. The second must report that nothing changed.
+3. [x] Kevin installed the command with `sudo scripts/install --rescue-only` on 2026-12-27.
+4. [x] Verify the installed command under GDM. `login-rescue ubuntu` reported that nothing changed.
 5. [ ] **Kevin, after saving work:** sign out of i3. On Ctrl+Alt+F3, sign in and run `login-rescue i3`. Check all three
    monitors and sound, then exit i3 and confirm that the shell returns.
 6. [ ] Test both commands in the VM with bouncer as the boot default, including from SSH.
@@ -180,6 +179,11 @@ never touches the real login.
   both Ubuntu boot values, `graphical.target` and bouncer inactive. `system/login-rescue ubuntu --dry-run --plain`
   reported no change. `system/login-rescue i3 --dry-run --plain` found the existing desktop on tty2.
   All three exited 0. These checks used the source copy and did not start or stop a service.
+- Installed host check on 2026-12-27. `/usr/local/sbin/login-rescue` resolved on PATH, matched the committed
+  script byte for byte and had owner and group `root:root`, mode 0755. The Ubuntu preview and actual command
+  both exited 0 with `Ubuntu login already active and default. Nothing changed.` The two `login-rescue status`
+  reports matched exactly. GDM stayed active, bouncer stayed inactive and session 3 remained on tty2.
+  `login-rescue i3 --dry-run` pointed to Ctrl+Alt+F2. A fresh console launch still needs step 5.
 - Rollback before installation is a source revert. After installation, keep the rescue command available until
   GDM is active and the normal boot settings are verified. Do not start a bouncer trial during these cards.
 
