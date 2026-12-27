@@ -34,6 +34,10 @@ The preview lists only `/usr/local/sbin/login-rescue`. The tests use a temporary
 and stub services. They cover recovery failures and duplicate desktop requests. They cannot
 verify your graphics card, sound or a live SSH launch.
 
+Already signed in to i3 with the rescue command installed? Run the
+[logged-in freeze check](docs/user/login-rescue-testing.md) to pause a disposable X server while
+your desktop stays open.
+
 ## Recovery on Ubuntu
 
 The script targets Ubuntu's GDM paths and needs systemd, logind and procps. Starting i3 also

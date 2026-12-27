@@ -149,6 +149,15 @@ never touches the real login.
 
 ## Verification cards
 
+### While signed in
+
+- [x] Add [a non-disruptive check](../docs/user/login-rescue-testing.md) before the manual gates.
+  The executable was absent initially (exit 1). `scripts/test-logged-in --plain` now exits 0.
+  X11 and i3 responded before and after. The GDM and existing-session previews preserved tty2.
+  The private Xvfb probe timed out while stopped and passed after resume. All 16 stub tests passed.
+- [ ] Verify real console and VM recovery separately. Local SSH and getty checks cannot establish
+  remote access or a usable console. The greeter and watchdog remain unimplemented.
+
 ### rescue-console
 
 Kevin owns this manual check on the NVIDIA host. After saving work, follow the

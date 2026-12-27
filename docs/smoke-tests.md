@@ -14,6 +14,16 @@ Check the installer without changing login. After separate approval, verify the 
 
 **Expected** The executable belongs to root and has mode 0755. GDM stays active. Both Ubuntu calls report that nothing changed. If the preview proposes changes, stop and investigate before risking an open desktop.
 
+## While signed in
+
+**Action** From an i3 terminal, run [the logged-in check](user/login-rescue-testing.md) with
+`scripts/test-logged-in`. It needs the matching installed rescue script, Xvfb, xauth, xset and i3-msg.
+
+**Expected** Only the disposable X server pauses. The probe times out, then succeeds after resume.
+Both host previews are safe, tty3 and SSH prerequisites are present, all 16 stub tests pass and the
+desktop still responds. Expect `PASS logged-in checks (limited coverage)` and exit 0.
+The host console and VM gates remain open.
+
 ## Host console
 
 **Action** Kevin saves work and signs out of i3. Press Ctrl+Alt+F3, sign in to fish and run

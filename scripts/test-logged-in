@@ -1,0 +1,68 @@
+#!/bin/bash
+# Read-only host probes. Only the throwaway display inside xvfb-run is paused.
+set -eu
+cd "$(dirname "$0")/.."
+usage() { echo 'Usage: scripts/test-logged-in [--plain]'; }
+case "${1-}" in
+    -h|--help) usage; exit 0 ;;
+    --plain) shift; icon= ;;
+    *) icon='🛟 ' ;;
+esac
+if (( $# )); then usage >&2; exit 2; fi
+say() { echo "$icon$*"; }
+fail() { say "FAIL: $*" >&2; exit 3; }
+probe() { timeout --kill-after=1s 4s "$@"; }
+desktop() {
+    probe xset q >/dev/null || fail 'X11 did not respond. Run from a terminal in i3.'
+    probe i3-msg -t get_version >/dev/null || fail 'i3 did not respond.'
+}
+rescue=/usr/local/sbin/login-rescue
+(( EUID != 0 )) || fail 'Run as the signed-in desktop user without sudo.'
+say 'Checking this desktop and the installed rescue command...'
+desktop
+[[ -x $rescue && $(stat -Lc %u:%g:%a "$rescue") == 0:0:755 ]] ||
+    fail 'Check the installed login-rescue owner and mode.'
+cmp -s system/login-rescue "$rescue" || fail 'Installed login-rescue differs from the checkout.'
+before=$(probe "$rescue" status --plain) || fail 'Cannot inspect the current session.'
+ubuntu=$(probe "$rescue" ubuntu --dry-run --plain) || fail 'Ubuntu preview failed.'
+[[ $ubuntu == 'Ubuntu login already active and default. Nothing changed.' ]] ||
+    fail 'Ubuntu recovery would change this machine. Review login-rescue status.'
+existing=$(probe "$rescue" i3 --dry-run --plain) || fail 'i3 preview failed.'
+[[ $existing =~ ^Use.*\(Ctrl\+Alt\+F([1-9][0-9]*)\) ]] ||
+    fail 'The preview did not identify an existing desktop console.'
+vt=${BASH_REMATCH[1]}
+[[ $(cat /sys/class/tty/tty0/active) == tty"$vt" ]] || fail 'The active console differs from the i3 preview.'
+say "GDM active and default. Existing desktop on Ctrl+Alt+F$vt."
+[[ -c /dev/tty3 && $(probe systemctl show getty@tty3.service -p LoadState --value) == loaded ]] ||
+    fail 'tty3 or its getty unit is unavailable.'
+probe systemctl is-active --quiet ssh.service && command -v mosh-server >/dev/null &&
+    sockets=$(probe ss -H -ltn 'sport = :22229') && [[ -n $sockets ]] ||
+    fail 'Check SSH, TCP port 22229 and mosh-server before relying on phone access.'
+say 'Local prerequisites found for tty3, SSH on 22229 and mosh.'
+say 'Simulating a freeze on an isolated X server...'
+if ! timeout -k 2s 12s xvfb-run -a bash -e <<'DISPLAY_TEST'
+    # Only signal the Xvfb child of this xvfb-run wrapper.
+    pid=$(pgrep -P "$PPID" -x Xvfb)
+    [[ $pid =~ ^[1-9][0-9]*$ ]]
+    timeout 2s xset q >/dev/null
+    trap "kill -CONT $pid" EXIT
+    kill -STOP "$pid"
+    rc=0
+    timeout -k 1s 1s xset q >/dev/null || rc=$?
+    kill -CONT "$pid"
+    trap - EXIT
+    [[ $rc == 124 ]]
+    timeout 2s xset q >/dev/null
+DISPLAY_TEST
+then
+    fail 'Isolated freeze test failed. Check xvfb-run, xauth and xset.'
+fi
+say 'Xvfb timed out while paused and responded after resume.'
+say 'Testing recovery with stub services...'
+timeout -k 2s 30s scripts/test-login-rescue || fail 'Rescue regression suite failed or timed out.'
+desktop
+after=$(probe "$rescue" status --plain) || fail 'Final session query failed.'
+[[ $before == "$after" ]] || fail 'Session or login state changed during the test. Review login-rescue status.'
+say 'UNTESTED: real freeze recovery, console login, phone access, GRUB and live GDM restore.'
+say 'UNAVAILABLE: bouncer red X, SHELL menu, rescue keys, watchdog and rollback timer.'
+echo 'PASS logged-in checks (limited coverage)'
