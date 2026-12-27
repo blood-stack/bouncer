@@ -1,0 +1,81 @@
+#!/bin/bash
+# All synthetic input stays on a private 4K display with a separate i3 and home.
+set -eu
+cd "$(dirname "$0")/.."
+exec xvfb-run -a -s '-screen 0 3840x2160x24' env -u I3SOCK -u SWAYSOCK -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME -u DBUS_SESSION_BUS_ADDRESS python3 - <<'PY'
+import json
+import os
+import subprocess as sp
+import tempfile
+import time
+
+
+def wait_for(check, message, seconds=3):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if result := check():
+            return result
+        time.sleep(0.05)
+    raise AssertionError(message)
+
+
+def find(pattern):
+    return sp.run(['xdotool', 'search', '--onlyvisible', '--class', pattern],
+                  stdout=sp.PIPE, text=True).stdout.strip()
+
+
+def click(x, y):
+    sp.run(['xdotool', 'mousemove', str(x), str(y), 'click', '1'], check=True)
+
+
+def test(name):
+    with sp.Popen(['scripts/preview-login']) as preview:
+        try:
+            wid = wait_for(lambda: find('^Bouncer4KDemo$'), 'preview did not open')
+            wait_for(lambda: '3840x2160' in sp.check_output(
+                ['xdotool', 'getwindowgeometry', wid], text=True), 'not fullscreen')
+            if name == 'red X':
+                click(3796, 44)
+            elif name == 'Shell':
+                click(3708, 44)
+                click(3544, 156)
+            elif name == 'freeze':
+                click(200, 2076)
+                time.sleep(1)
+                assert find('^Bouncer4KDemo$'), 'freeze exited before the timeout'
+            elif name == 'Exit':
+                click(854, 2076)
+            else:
+                sp.run(['xdotool', 'key', name], check=True)
+            wait_for(lambda: not find('^Bouncer4KDemo$'), name + ' left preview open', 5)
+            if name not in ('Escape', 'Exit'):
+                term = wait_for(lambda: find('^BouncerRescue$'), name + ' did not open xterm')
+                pid = sp.check_output(['xdotool', 'getwindowpid', term], text=True).strip()
+                wait_for(lambda: sp.run(['pgrep', '-P', pid, '-x', 'fish'],
+                                        stdout=sp.DEVNULL).returncode == 0, 'no fish in xterm')
+                sp.run(['xdotool', 'key', 'ctrl+d'], check=True)
+            assert preview.wait(timeout=4) == 0
+            assert not find('^BouncerRescue$')
+            spaces = json.loads(sp.check_output(['i3-msg', '-t', 'get_workspaces']))
+            assert any(w['focused'] and w['num'] == 1 for w in spaces), spaces
+            print('PASS', name, flush=True)
+        finally:
+            if preview.poll() is None:
+                preview.terminate()
+
+
+with tempfile.TemporaryDirectory() as home:
+    os.environ.update(HOME=home, XDG_RUNTIME_DIR=home)
+    config = home + '/config'
+    with open(config, 'w') as f:
+        f.write('# i3 config file (v4)\nfont pango:monospace 10\n')
+    with sp.Popen(['i3', '-c', config], stdout=sp.DEVNULL) as wm:
+        try:
+            wait_for(lambda: sp.run(['i3-msg', '-t', 'get_outputs'], capture_output=True).returncode == 0,
+                     'private i3 unavailable')
+            for name in ['red X', 'grave', 'shift+grave', 'Shell', 'freeze', 'Escape', 'Exit']:
+                test(name)
+        finally:
+            wm.terminate()
+print('PASS preview 7 exits')
+PY

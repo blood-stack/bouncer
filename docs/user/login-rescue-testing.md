@@ -2,28 +2,28 @@
 
 ## Workflow Usage
 
-Stay in your current i3 session. Open a terminal in the bouncer checkout and run the check as yourself.
-It pauses a separate, disposable X server for one second. Your desktop stays open. No sudo or logout.
+Stay signed in to i3. From the checkout, run the preview as yourself. It uses a separate workspace
+on the only 3840×2160 output. Side monitors stay usable. This is **not a lock** and takes no password.
+It requires Python 3 with Tk, i3-msg, xterm and fish.
 
 ## Smoke Test
 
 ```sh
-scripts/test-logged-in --plain
+scripts/preview-login
 ```
 
 ## Expected Output
 
-Look for your current desktop shortcut, then these results and exit status 0.
+Click the red X, press backtick or `~` with the preview focused, or choose **Power → Shell**.
+The preview disappears and a real fish terminal opens on the 4K monitor as your current user.
+Type `exit` to return to the previous workspace. **Esc** and **Exit** skip the terminal.
+Rerun the command for each test. A normal return exits 0.
 
-```text
-PASS login-rescue 16 tests
-UNTESTED: real freeze recovery, console login, phone access, GRUB and live GDM restore.
-UNAVAILABLE: bouncer red X, SHELL menu, rescue keys, watchdog and rollback timer.
-PASS logged-in checks (limited coverage)
-```
+**Simulate Freeze** stops only the preview. After about three seconds its supervisor closes it
+and opens fish. If X11 itself freezes, this preview cannot recover it.
 
-The isolated display must time out and respond again. The real desktop must answer before and after,
-with the same login state. The recovery tests use fake services. A failure exits 3. Stop there.
+For the separate read-only host check, run `scripts/test-logged-in --plain`.
+Expect `PASS logged-in checks (limited coverage)` and exit 0. A failed check exits 3.
 
 **Keep GDM enabled.** A pass cannot predict a real freeze. The SSH listener and tty3 checks only
 confirm local prerequisites. To check phone access, turn off Wi-Fi on your phone and open your usual

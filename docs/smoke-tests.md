@@ -16,6 +16,13 @@ Check the installer without changing login. After separate approval, verify the 
 
 ## While signed in
 
+**Action** Run `scripts/test-preview-login` for automated input on a private 4K Xvfb display with
+i3, xdotool, xterm, Python 3 with Tk and fish. For a visible run use [the preview](user/login-rescue-testing.md).
+
+**Expected** The red X, grave, tilde, Shell and stopped UI each close the window and start fish.
+Escape and Exit just dismiss the preview. Every case restores the original workspace.
+The automated run prints `PASS preview 7 exits` and exits 0. This does not test the login service.
+
 **Action** From an i3 terminal, run [the logged-in check](user/login-rescue-testing.md) with
 `scripts/test-logged-in`. It needs the matching installed rescue script, Xvfb, xauth, xset and i3-msg.
 

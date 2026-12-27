@@ -1,0 +1,153 @@
+#!/usr/bin/python3
+"""Preview the greeter on one 4K i3 output as the signed-in user."""
+import json
+import multiprocessing as mp
+import os
+import pwd
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tkinter as tk
+
+
+def greeter(pipe):
+    root = tk.Tk(className="Bouncer4KDemo")
+    root.title("Bouncer | 4K preview only")
+    root.attributes("-fullscreen", True)
+    bg, ink, muted = "#0a0a0a", "#f4f2ee", "#a8a5a0"
+    red, surface, rule = "#ea2a43", "#131211", "#343230"
+    c = tk.Canvas(root, bg=bg, highlightthickness=0)
+    c.pack(fill="both", expand=True)
+
+    def label(x, y, text, size=34, color=ink, anchor="center"):
+        return c.create_text(x, y, text=text, fill=color, anchor=anchor,
+                             font=("DejaVu Sans Mono", -size, "bold"))
+
+    def box(x, y, w, h, fill, outline=""):
+        return c.create_rectangle(x, y, x+w, y+h, fill=fill, outline=outline, width=3)
+
+    def button(x, y, w, h, text, action, fill=surface, size=30):
+        rect = box(x, y, w, h, fill)
+        for item in (rect, label(x+w//2, y+h//2, text, size)):
+            c.tag_bind(item, "<ButtonRelease-1>", lambda e: action())
+
+    def finish(action):
+        pipe.send(action)
+        root.quit()
+
+    def shell():
+        finish("shell")
+
+    def freeze():
+        label(1920, 470, "PREVIEW PAUSED   /   FISH IN 3 SECONDS", 36, "#ff6373")
+        root.update_idletasks()
+        # Stop only this disposable UI. The supervisor remains responsive.
+        signal.raise_signal(signal.SIGSTOP)
+
+    def menu():
+        if c.find_withtag("menu"):
+            c.delete("menu")
+            return
+        c.create_rectangle(3352, 108, 3736, 210, fill=surface, outline=rule, tags="menu")
+        c.addtag_withtag("menu", label(3544, 156, "SHELL"))
+        c.tag_bind("menu", "<ButtonRelease-1>", lambda e: shell())
+
+    label(44, 44, "PREVIEW ONLY   /   PASSWORDS DISABLED", 26, "#ff6373", "w")
+    box(0, 88, 3840, 2, rule)
+    button(3664, 0, 88, 88, "⏻", menu, bg, 46)
+    button(3752, 0, 88, 88, "X", shell, red, 44)
+    c.create_oval(1764, 634, 2076, 946, fill=surface, outline=rule, width=3)
+    c.create_oval(1866, 690, 1974, 798, fill=ink)
+    c.create_arc(1824, 814, 2016, 948, start=0, extent=180, fill=ink, outline="")
+    label(1920, 1032, pwd.getpwuid(os.getuid()).pw_name, 58)
+    box(1580, 1130, 680, 80, surface, red)
+    label(1920, 1170, "Password disabled", 32, muted)
+    label(1920, 1292, "X, ~ OR SHELL OPENS FISH ON THIS DESKTOP", 26, muted)
+    c.create_polygon(1768, 1930, 1746, 1968, 1748, 1984, 1768, 1996, 1788, 1984,
+                     1790, 1968, fill=red)
+    label(1976, 1966, "BOUNCER", 52)
+    button(40, 2032, 376, 84, "SIMULATE FREEZE", freeze)
+    button(676, 2032, 352, 84, "ESC  /  EXIT", lambda: finish("exit"))
+    label(3792, 2074, "PRESS ~ FOR SHELL", 32, ink, "e")
+    root.bind("<Escape>", lambda e: finish("exit"))
+    root.protocol("WM_DELETE_WINDOW", lambda: finish("exit"))
+    for key in ("asciitilde", "grave"):
+        root.bind("<KeyPress-" + key + ">", lambda e: shell())
+
+    def heartbeat():
+        pipe.send("alive")
+        root.after(250, heartbeat)
+
+    root.after_idle(heartbeat)
+    root.mainloop()
+
+
+def supervise():
+    receiver, sender = mp.Pipe(duplex=False)
+    child = mp.Process(target=greeter, args=(sender,))
+    child.start()
+    sender.close()
+    try:
+        if not receiver.poll(8):
+            raise RuntimeError("Preview failed to start.")
+        while True:
+            message = receiver.recv()
+            if message != "alive":
+                return message
+            if not receiver.poll(3):
+                return "shell"
+    finally:
+        if child.is_alive():
+            child.kill()
+        child.join()
+        receiver.close()
+
+
+def i3(*args):
+    reply = json.loads(subprocess.check_output(["i3-msg", *args], timeout=3))
+    if any(item.get("success") is False for item in reply):
+        raise RuntimeError("i3 rejected the workspace change.")
+    return reply
+
+
+def main():
+    if len(sys.argv) > 1:
+        print("Usage: scripts/preview-login   (4K i3 preview, Esc to exit)")
+        sys.exit(0 if sys.argv[1:] == ["--help"] else 2)
+    if os.geteuid() == 0 or any(not shutil.which(name) for name in ("xterm", "fish", "i3-msg")):
+        raise RuntimeError("Run in i3 as a desktop user with xterm and fish installed.")
+    outputs = [o for o in i3("-t", "get_outputs") if o["active"] and
+               (o["rect"]["width"], o["rect"]["height"]) == (3840, 2160)]
+    if len(outputs) != 1 or not re.fullmatch(r"[\w.-]+", outputs[0]["name"]):
+        raise RuntimeError("Expected exactly one 3840×2160 output.")
+    output = outputs[0]["name"]
+    original = next(w for w in i3("-t", "get_workspaces") if w["output"] == output and w["visible"])
+    workspace = f"BouncerPreview-{os.getpid()}"
+    try:
+        i3(f"focus output {output}; workspace {workspace}")
+        if not any(w["name"] == workspace and w["output"] == output and w["focused"]
+                   for w in i3("-t", "get_workspaces")):
+            raise RuntimeError("Preview workspace is not on the 4K output.")
+        if supervise() == "shell":
+            # A side display may have focus by the time the watchdog fires.
+            i3(f"focus output {output}")
+            i3(f"workspace --no-auto-back-and-forth {workspace}")
+            subprocess.run(["xterm", "-class", "BouncerRescue", "-T", "Bouncer | fish",
+                            "-bg", "#131211", "-fg", "#f4f2ee", "-fa", "DejaVu Sans Mono",
+                            "-fs", "20", "-e", "fish", "-i"], check=True)
+    finally:
+        spaces = i3("-t", "get_workspaces")
+        if any(w["name"] == workspace and w["focused"] for w in spaces):
+            if original["num"] >= 0:
+                i3(f'workspace --no-auto-back-and-forth number {original["num"]}')
+            elif any(w["id"] == original["id"] for w in spaces):
+                i3(f'[con_id={original["id"]}] focus')
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, OSError, EOFError, subprocess.SubprocessError) as error:
+        sys.exit(f"Preview closed: {error}")

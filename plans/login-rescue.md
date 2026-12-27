@@ -155,8 +155,12 @@ never touches the real login.
   The executable was absent initially (exit 1). `scripts/test-logged-in --plain` now exits 0.
   X11 and i3 responded before and after. The GDM and existing-session previews preserved tty2.
   The private Xvfb probe timed out while stopped and passed after resume. All 16 stub tests passed.
+- [x] Replace the simulated console with [working preview exits](../docs/postmortem/2026-12-27-preview-exits.md).
+  The original red X left the preview open. The isolated 4K i3 test now passes all seven exits,
+  including an actual stopped UI process. Keep the preview separate from authentication and the host trial.
+  Escape returns to the prior workspace. Remove the preview scripts to roll back without touching GDM.
 - [ ] Verify real console and VM recovery separately. Local SSH and getty checks cannot establish
-  remote access or a usable console. The greeter and watchdog remain unimplemented.
+  remote access or a usable console. The production greeter and watchdog remain unimplemented.
 
 ### rescue-console
 
