@@ -259,4 +259,20 @@ echo login > "$root/run/bouncer/phase"
 run 0 i3
 has 'stop bouncer.service'
 boot bouncer bouncer multi-user.target
+# Stage the installer separately from the command fixtures.
+title='Rescue-only installation stays inside its staging directory.'
+stage=$root/stage
+target=$stage/usr/local/sbin/login-rescue
+scripts/install --rescue-only --destdir "$stage" --dry-run --plain > "$root/output"
+[ "$(cat "$root/output")" = "Would install $target" ] || fail preview
+[ ! -e "$stage" ] || fail 'dry run wrote files'
+scripts/install --rescue-only --destdir "$stage" > /dev/null
+[ "$(find "$stage" ! -type d)" = "$target" ] || fail 'unexpected installed files'
+cmp system/login-rescue "$target" || fail contents
+[ "$(stat -c %a "$target")" = 755 ] || fail mode
+mkdir "$root/escape"
+ln -s "$root/escape" "$root/linked"
+rc=0
+scripts/install --rescue-only --destdir "$root/linked" >/dev/null 2>&1 || rc=$?
+[ "$rc" = 3 ] && [ ! -e "$root/escape/usr" ] || fail 'followed a symlink'
 echo "PASS login-rescue $n tests"

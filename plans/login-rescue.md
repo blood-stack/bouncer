@@ -103,12 +103,15 @@ authentication and stops only a confirmed greeter. An incomplete session invento
 `i3` affects only the current boot. Signing in without a password at every boot is not included, because anyone who
 turns the PC on would then be in the account.
 
-## Changes to `bouncer.md` when this is built
+## Integration with the main plan
 
-- `bouncer-ctl revert` becomes a call to `/usr/local/sbin/login-rescue ubuntu`. One implementation, not two.
-- `bouncer-revert.service` and the 5-minute timer call the same script.
-- `bouncer-ctl trial` also refuses to start unless `login-rescue` is installed and owned by root.
-- `scripts/install --rescue-only` installs just this script.
+The rescue-only installer is available now. Preview it with `scripts/install --rescue-only --dry-run`.
+Use `--destdir DIR` with a trusted absolute directory to stage a copy without sudo.
+The [main rescue card](bouncer.md#4-rescue-design) still needs to implement these requirements:
+
+- Make `bouncer-ctl revert`, `bouncer-revert.service` and the five-minute timer run `/usr/local/sbin/login-rescue ubuntu`.
+- Refuse `bouncer-ctl trial` unless the installed command is executable and owned by root.
+- Show both commands above the password prompt. Keep the rescue-only option when extending the installer.
 
 ## Skill contract
 
@@ -146,7 +149,7 @@ never touches the real login.
 ## Order
 
 1. [x] Kevin requested execution of the three cards on 2026-12-27. Installation and live checks stay separate.
-2. [ ] Build `login-rescue` and its tests, then the install option and the skill.
+2. [x] Build `login-rescue` and its tests, then the install option and the skill.
 3. [ ] **Ask user, sudo:** `sudo scripts/install --rescue-only`.
 4. [ ] Run `login-rescue status` and `login-rescue ubuntu` under GDM. The second must report that nothing changed.
 5. [ ] **Kevin, after saving work:** sign out of i3. On Ctrl+Alt+F3, sign in and run `login-rescue i3`. Check all three
@@ -158,14 +161,20 @@ never touches the real login.
 
 - Started from clean bouncer `f20ce02` with no remote. Preserve all unrelated linux-config changes in its shared
   checkout. Use isolated Astra medium workers for the command, installer and skill.
-- [x] Command. The first `scripts/test-login-rescue` run exited 2 because `system/login-rescue` did not exist.
+- [x] Command (`3d694ce`). The first `scripts/test-login-rescue` run exited 2 because `system/login-rescue` did not exist.
   With the command present it printed `PASS login-rescue 16 tests` from both Bash and fish (exit 0).
   `sh -n` on each script, `shellcheck system/login-rescue scripts/test-login-rescue` and
   `scripts/build --check` passed. Only the test copy redirects paths. Stubs cover a login during sudo,
   a hung stop, a failed GDM start and an accepted start that never becomes active.
-- [ ] Installer. Check the one-file dry run, isolated destination, permissions and invalid arguments.
-- [ ] Skill. Run the admission suite and compare routing before and after. At linux-config `3e534a51`, seven
-  tests already fail on ledger size and missing cases. Preserve existing decisions and expectations.
+- [x] Installer. The initial preview exited 127 with the installer absent. `scripts/install --rescue-only --dry-run`
+  now lists only `/usr/local/sbin/login-rescue` and exits 0. Two staged installs matched the command at mode 0755.
+  Invalid directories exited 2 and a symlink destination exited 3. The test suite checks staging and preview safety.
+  Bash syntax, ShellCheck and the workspace check passed. See [manual checks](../docs/smoke-tests.md).
+- [x] Skill (linux-config `9e875a7e`, pushed to `origin/main`). The admission gate scored 13.88 and passed.
+  The seven tests failed at `3e534a51` on an oversized ledger and missing cases. After preserving rule decisions
+  in the notes and fixing stale measurements, all seven passed. The routing proxy went from 73/81 to 75/83
+  with no changes to the original predictions. Five previous trim failures and 27 catalog discrepancies remain.
+  Added the skill to `sync-paths` and verified its live bytes after scoped `refresh-config`.
 - Rollback before installation is a source revert. After installation, keep the rescue command available until
   GDM is active and the normal boot settings are verified. Do not start a bouncer trial during these cards.
 
@@ -175,3 +184,5 @@ never touches the real login.
 - The SSH form of `i3`: a `PAMName=login` unit must get an active `seat0` session. The VM test decides. If it fails, SSH
   prints the console instructions instead, and `login-rescue ubuntu` still works remotely.
 - Whether sound and device access match a GDM session.
+- A session can still start between the last check and stopping a greeter. The SSH launch needs VM verification
+  before use on the host. The command reports how to use a local console if launch fails.

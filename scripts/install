@@ -1,0 +1,67 @@
+#!/bin/bash
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+usage() {
+    cat <<'USAGE'
+scripts/install --rescue-only [--dry-run] [--destdir DIR] [--plain] [--details]
+Install only login-rescue. Host installation requires root.
+Use --dry-run to preview or --destdir to stage under an absolute directory.
+USAGE
+}
+invalid() { usage >&2; exit 2; }
+die() { echo "${warn}$*" >&2; exit 3; }
+
+rescue=no
+dry=no
+details=no
+root=
+title='🛟 '
+warn='⚠️  '
+while (($#)); do
+    case $1 in
+        -h|--help) usage; exit 0 ;;
+        --rescue-only) rescue=yes ;;
+        --dry-run) dry=yes ;;
+        --plain) title=; warn= ;;
+        --details) details=yes ;;
+        --destdir)
+            shift
+            [[ -z $root && ${1:-} == /* && $1 != *$'\n'* && $1/ != */../* ]] || invalid
+            root=$(realpath -ms -- "$1") || invalid
+            [[ $root != / ]] || invalid ;;
+        *) invalid ;;
+    esac
+    shift
+done
+[[ $rescue == yes ]] || invalid
+source_file=$(dirname -- "$0")/../system/login-rescue
+target=$root/usr/local/sbin/login-rescue
+[[ -f $source_file && ! -L $source_file ]] || die 'Check system/login-rescue in this checkout.'
+[[ $(realpath -m -- "$target") == "$target" ]] || die 'Choose a destination without symbolic links.'
+if [[ $dry == yes ]]; then
+    echo "${title}Would install $target"
+    exit 0
+fi
+owner=()
+if ((EUID == 0)); then
+    owner=(-o root -g root)
+elif [[ -z $root ]]; then
+    die 'Run as root or stage with --destdir DIR.'
+fi
+
+# Replace atomically so a failed copy leaves the last rescue command usable.
+place() {
+    mkdir -p -- "${target%/*}" || return 1
+    tmp=$(mktemp "$target.XXXXXXXX") || return 1
+    trap 'unlink "$tmp"' EXIT
+    install -m 0755 "${owner[@]}" -- "$source_file" "$tmp" || return 1
+    mv -fT -- "$tmp" "$target" || return 1
+    trap - EXIT
+}
+if [[ $details == yes ]]; then
+    place || die "Cannot install $target."
+else
+    place 2>/dev/null || die "Cannot install $target. Retry with --details."
+fi
+echo "${title}Installed $target"

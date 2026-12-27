@@ -2,7 +2,7 @@
 
 Approved 2026-12-27. Worker prompt: `prompts/bouncer-card.md`. Launching workers, and every `sudo` step, needs
 separate approval.
-Login recovery commands: [login-rescue.md](login-rescue.md), to be built before any host trial.
+Login recovery commands: [login-rescue.md](login-rescue.md), to install and prove before any host trial.
 
 ## 1. Context
 
@@ -118,8 +118,9 @@ The administrator approval covers one creation attempt and expires after 120 sec
 
 ## 4. Rescue design
 
-Every path ends at a normal text login as Kevin, then `sudo bouncer-ctl revert`. None of them opens a shell without a
-password, because anyone at the keyboard could use it.
+Local rescue opens a password-protected text login. After signing in, use `login-rescue status` to check the machine,
+`login-rescue ubuntu` to restore GDM or `login-rescue i3` to start i3 for this boot only. Automatic revert restores GDM
+without opening a shell. The standalone script works without Blood or a network.
 
 | Layer | How | Still works when |
 |---|---|---|
@@ -143,7 +144,13 @@ password, because anyone at the keyboard could use it.
   starting. Time uses the monotonic clock, so suspend does not trigger it.
 - **What opens.** tty2 has Kevin's name already filled in and asks only for his password, then starts his normal fish
   login shell. A `getty@tty2` drop-in runs `agetty --skip-login --login-options kevin`; `scripts/install --rescue-user`
-  sets the name. The text above the prompt says `Back to GDM: sudo bouncer-ctl revert`.
+  sets the name. Show these two lines above the password prompt:
+
+  ```text
+  Ubuntu login:  login-rescue ubuntu
+  i3 desktop:    login-rescue i3
+  ```
+
 - **`~` key.** `bouncer-rescue-key.service` reads the keyboard directly, so the press never depends on
   the greeter, Xorg or the daemon. One press of the grave/tilde key, with or without Shift, does this:
   1. Start `getty@tty2` and request a switch to tty2, with a 1-second limit.
@@ -167,12 +174,12 @@ password, because anyone at the keyboard could use it.
   `ssh -p 22229 kevin@HOME_IP`; if the home address changed, use the Tailscale name. Keep the real address out of the
   repository. bouncer must protect this path:
   - No bouncer unit orders, conflicts with, stops or restarts `ssh`, `tailscaled`, the network or `user@1000`.
-  - `shell` and `revert` signal only the bouncer unit, never Kevin's processes, so a phone session survives both.
+  - `shell` stops only bouncer. `revert` may also stop `login-rescue-i3`. Both preserve the phone session.
   - bouncer never suspends the machine by itself. The `SUSPEND` menu item does cut off the phone, so it asks
     `Phone access stops. Suspend?` first. `POWER OFF` asks the same way.
 - **Layer 6** is `/etc/grub.d/42_bouncer_rescue`: the current kernel with
   `systemd.unit=multi-user.target nomodeset`. It starts no display manager and avoids the NVIDIA display driver path.
-  SSH still starts. `sudo bouncer-ctl revert` followed by a reboot returns to GDM.
+  SSH still starts. `login-rescue ubuntu` followed by a reboot returns to GDM.
 - A reboot during a trial starts GDM, because a trial never changes the boot default.
 - Honest limit: no software helps if the kernel is frozen. Then hold the power button and use layer 6. Ubuntu's own
   recovery entries stay in GRUB as well.
@@ -181,7 +188,9 @@ password, because anyone at the keyboard could use it.
 - `bouncer.service` has `Conflicts=gdm.service`, `After=gdm.service` and `Wants=getty@tty2.service`. GDM and its
   current tty2 session are untouched until a trial starts.
 - `bouncer-revert.service` has `ConditionPathExists=!/run/bouncer-shell`, so the forced kill does not start GDM over
-  the text login. `trial` and `revert` remove that file.
+  the text login. `trial` and `login-rescue ubuntu` clear that file. Both the service and the five-minute
+  `bouncer-deadman` timer run `/usr/local/sbin/login-rescue ubuntu` directly. The timer bypasses the service
+  condition so it still works from a rescue shell.
 - `Restart=no`: any daemon failure goes straight to GDM instead of looping.
 
 `/usr/local/sbin/bouncer-ctl` is a root-owned POSIX shell script that never calls the Blood binary:
@@ -189,11 +198,11 @@ password, because anyone at the keyboard could use it.
 | Command | Behaviour |
 |---|---|
 | `status` | Active display manager, boot default, timer, tty2 and SSH state. Needs no root |
-| `trial [MINUTES]` | Default 5, range 2 to 30. Refuses unless `ssh` and `bouncer-rescue-key` are active, sshd listens on 22229, `mosh-server` exists, the GRUB entry exists in `/boot/grub/grub.cfg`, gdm is installed and the PAM files exist. Arms `bouncer-deadman` with `systemd-run --on-active`, verifies that the timer is active, then runs `systemctl start --no-block bouncer`. **This ends the current desktop session** |
+| `trial [MINUTES]` | Default 5, range 2 to 30. Refuses unless `ssh` and `bouncer-rescue-key` are active, sshd listens on 22229, `mosh-server` exists, the GRUB entry exists in `/boot/grub/grub.cfg`, `/usr/local/sbin/login-rescue` is a root-owned executable, GDM is installed and the PAM files exist. Arms `bouncer-deadman` with `systemd-run --on-active`, verifies that the timer is active, then runs `systemctl start --no-block bouncer`. **This ends the current desktop session** |
 | `keep` | Refuses unless bouncer is active. Stops the timer and writes `/var/lib/bouncer/trial-passed` with the binary's SHA-256 |
-| `enable` | Refuses unless that hash matches the installed binary. Saves both old boot-default values, then points them at bouncer |
+| `enable` | Refuses unless that hash matches the installed binary. Points both boot-default values at bouncer |
 | `shell` | Creates `/run/bouncer-shell`, sends SIGKILL to the bouncer unit and its Xorg, starts `getty@tty2` and switches to it. Leaves the trial timer armed |
-| `revert` | Restores the boot default to the saved values, or to gdm3 if none; stops bouncer; starts GDM; stops the timer. Continues after any single error. Safe to run twice |
+| `revert` | Executes `/usr/local/sbin/login-rescue ubuntu`. Restores Ubuntu’s gdm3 defaults. Only disarms the timer once GDM is active |
 
 ## 5. Contract
 
@@ -207,9 +216,9 @@ core/   bouncercore    caps: []; types wire accounts flow layout session seat
 native/ bouncernative  the only FFI: pam.c sys.c draw.c, header bouncer.h
 app/    bouncer        entry bouncer.main; greet bar worker daemon main
 system/                bouncer.service bouncer-revert.service bouncer-rescue-key.service rescue-key.py
-                       42_bouncer_rescue pam/ xsession bouncer-ctl
+                       42_bouncer_rescue pam/ xsession bouncer-ctl login-rescue
 assets/fonts/          two TTF files and OpenMono-OFL.txt
-scripts/               check cc build card install vm
+scripts/               check cc build card install test-login-rescue test-rescue vm
 ```
 
 ### `core/types.blood`
@@ -360,7 +369,7 @@ Each card owns `X.blood` and `X_tests.blood`, plus the extra files shown. No two
 | `native-pam` | `native/pam`, `native/pam.c` | bootstrap | `scripts/check native/pam.blood 5` | `feat(native): add PAM boundary` |
 | `native-sys` | `native/sys`, `native/sys.c` | bootstrap | `scripts/check native/sys.blood 9` | `feat(native): add process and VT boundary` |
 | `native-draw` | `native/draw`, `native/draw.c` | bootstrap | `scripts/check native/draw.blood 6` | `feat(native): add cairo drawing boundary` |
-| `rescue` | `system/*`, `scripts/install`, `scripts/test-rescue` | bootstrap | `scripts/test-rescue` prints `PASS rescue 37 tests` | `feat(rescue): add revert, trial and console fallback` |
+| `rescue` | Remaining `system/*` except `login-rescue`, extend `scripts/install`, `scripts/test-rescue` | bootstrap, login-rescue-install | `scripts/test-rescue` prints `PASS rescue 37 tests` | `feat(rescue): add revert, trial and console fallback` |
 | `greet` | `app/greet` | wire, flow, layout, native-draw, native-sys | `scripts/check app/greet.blood 6` | `feat(app): add greeter` |
 | `bar` | `app/bar` | native-draw, native-sys | `scripts/check app/bar.blood 5` | `feat(app): add always-available exit button` |
 | `worker` | `app/worker` | wire, session, native-pam, native-sys | `scripts/check app/worker.blood 5` | `feat(app): add login worker` |
@@ -410,22 +419,29 @@ descriptors in a child, `0600` mode, refusal to follow a symlink, group lookup a
 input focus and reads text with `Xutf8LookupString`. The drop is the path in
 `bloodstack/assets/bloodstack-favicon.svg`. Tests use the image backend and check pixels.
 
-**`rescue`** — implement section 4, all three units, the key watcher, the GRUB script, `/etc/pam.d/bouncer` and `/etc/pam.d/bouncer-admin`. `bouncer` copies the
-host's `gdm-password` rules; `bouncer-admin` has only `common-auth` and `common-account`. `scripts/install` takes
-`--dry-run` and `--destdir DIR`, creates the system user, and never starts bouncer, changes the boot default or
-reverts anything. It does enable the key watcher and run `update-grub`, after validating the new entry with
+**Prerequisites** — [login-rescue.md](login-rescue.md) owns the `login-rescue` and `login-rescue-install` cards.
+The first supplies `system/login-rescue` and `scripts/test-login-rescue`. The second supplies `scripts/install`.
+`scripts/install --rescue-only` installs only `/usr/local/sbin/login-rescue` (root:root, 0755). Add `--dry-run` to
+preview the single file or `--destdir DIR` to stage in a trusted absolute directory as the caller. Neither requires
+root. Full installation remains unavailable until the `rescue` card.
+
+**`rescue`** — implement the rest of section 4, all three units, the key watcher, the GRUB script, `/etc/pam.d/bouncer` and `/etc/pam.d/bouncer-admin`. `bouncer` copies the
+host's `gdm-password` rules; `bouncer-admin` has only `common-auth` and `common-account`. Extend `scripts/install` while
+preserving `--rescue-only`, `--dry-run` and `--destdir DIR`. Only a live full install creates the system user. It never
+starts bouncer, changes the boot default or reverts anything.
+It does enable the key watcher and run `update-grub`, after validating the new entry with
 `grub-script-check`.
 `scripts/test-rescue` runs `bouncer-ctl` against a temporary root with stub `systemctl` and `systemd-run` commands. It
 covers: trial refused without SSH; timer armed before start; no start if arming fails; boot default unchanged by a trial;
-keep refused when inactive; enable refused without a pass or after a binary change; revert with and without saved
-values; revert after a failed step; revert twice; status without root;
+keep refused when inactive; enable refused without a pass or after a binary change; trial refused for missing or non-root-owned
+`login-rescue`; revert, timer and failure unit delegate to the same command; revert propagates failures; status without root;
 trial refused without the key watcher, the GRUB entry, port 22229 or `mosh-server`; `shell` after a hung stop. Feed the watcher recorded event
 bytes to test a 3-second hold, a short press, a missing key, both left and right modifiers, an unplugged keyboard, and
 no action while GDM is active. For `~`,
 test one press in the login phase, a missing phase file, no action in the session phase or on tty2, a switch that
 succeeds, and a switch that times out and falls through to `bouncer-ctl shell`. For the socket and watchdog, test: exit
 byte, unknown byte, a wrong user, bar silent, greeter silent, both healthy, no first byte, no action in the session
-phase, and the generated tty2 drop-in.
+phase, and the generated tty2 drop-in with both recovery commands.
 
 **`greet`** — `run(args: Vec<str>) -> u8`. Connect flow, layout and drawing to fd 3. Never block: ping and send `g` every second, even
 while waiting for PAM. Leave the red X area to the bar. `--render STATE --size WxH --out FILE`
@@ -533,7 +549,8 @@ prompts and authd integration.
 3. [ ] Review the look with `./bouncer greet --demo` and the offscreen renders. Kevin approves it.
 4. [ ] The orchestrator reviews all C and every privileged path by hand.
 5. [ ] **Ask user:** download the VM image. All 21 VM checks must pass.
-6. [ ] **Ask user, sudo:** `scripts/install --dry-run`, then `sudo scripts/install`. GDM is still in charge.
+6. [ ] Complete the [login-rescue gates](login-rescue.md#order), including separate approval for
+   `sudo scripts/install --rescue-only`, host console and VM checks. Then **ask user, sudo:** `scripts/install --dry-run`, then `sudo scripts/install`. GDM is still in charge.
 7. [ ] **Kevin, phone on mobile data, Wi-Fi off:** reboot and leave the PC at the GDM login screen. Run the mosh
    command, then `sudo bouncer-ctl status`. Repeat once from the GRUB rescue entry. Do not continue if either fails.
    Keep a phone session open during the trial.
