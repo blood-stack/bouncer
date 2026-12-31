@@ -6,8 +6,8 @@ into your desktop from a text console when the login screen breaks.**
 [Try it](#first-minute) · [Recovery](#recovery-on-ubuntu) · [Checks](docs/smoke-tests.md) · [Plan](plans/bouncer.md) · [Rescue plan](plans/login-rescue.md) · [License](#license)
 
 ![Terminal showing login-rescue help, a preview of the single installed file and 16 passing tests](assets/login-rescue.png)
-*`login-rescue --help`, the rescue-only install preview naming one file, and the passing stub suite —
-run in a checkout, not on a live login screen.*
+*`login-rescue --help`, the rescue-only install preview naming one file, and the passing stub suite,
+run from a checkout as a regular user.*
 
 ## Why it exists
 
